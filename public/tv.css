@@ -1,0 +1,21 @@
+/* V7 (DP-15): the TV page (tv.html): the code screen, and the board drawn full size on black. WayTuGo's colours. */
+@font-face { font-family: "Instrument Sans"; src: url("/fonts/InstrumentSans-Regular.ttf") format("truetype"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Instrument Sans"; src: url("/fonts/InstrumentSans-Bold.ttf") format("truetype"); font-weight: 700; font-display: swap; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: #0e2021; color: #fff; font: 2.2vh/1.4 "Instrument Sans", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; overflow: hidden; cursor: default; }
+.tv-wait { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 4vh 6vw; }
+.tv-logo { height: 9vh; width: auto; margin-bottom: 3vh; }
+.tv-wait h1 { font-size: 5vh; margin: 0 0 3vh; letter-spacing: -.01em; }
+.tv-steps { margin: 0 0 2vh; padding: 0; list-style: none; counter-reset: s; font-size: 3vh; color: #d7e4e4; }
+.tv-steps li { counter-increment: s; margin: .6vh 0; }
+.tv-steps li::before { content: counter(s) ". "; color: #ff7a1a; font-weight: 700; }
+.tv-code { font-size: 22vh; font-weight: 700; letter-spacing: .12em; line-height: 1; margin: 1vh 0 2vh; color: #fff; text-shadow: 0 0 4vh rgba(47,140,255,.35); font-variant-numeric: tabular-nums; }
+.tv-note { color: #a9bcbc; font-size: 2.4vh; margin: 0 0 3vh; min-height: 1.4em; }
+.tv-buttons { display: flex; gap: 2vw; }
+.tv-btn { font: inherit; font-size: 2.6vh; font-weight: 700; padding: 1.4vh 3vw; border-radius: 1.2vh; border: 2px solid rgba(255,255,255,.35); background: transparent; color: #fff; cursor: pointer; }
+.tv-btn:focus-visible { outline: 4px solid #2f8cff; outline-offset: 3px; }
+.tv-main { background: #ff7a1a; border-color: #ff7a1a; color: #1b1206; }
+.tv-show { position: fixed; inset: 0; background: #000; display: grid; place-items: center; }
+.tv-screen { position: relative; overflow: hidden; background: #000; }
+.tv-screen iframe { position: absolute; left: 0; top: 0; border: 0; transform-origin: 0 0; pointer-events: none; background: #000; }

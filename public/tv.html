@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>WayTuGo on your TV</title>
+<!-- V7 (DP-15): Show on a TV. waytugo.com/tv brings a TV's browser here (a Fire TV stick, a laptop on HDMI, a smart
+     TV). It shows a 4-digit code; the visitor's phone enters it in the viewer (Show on a TV), and this page draws the
+     board itself, full size, following the phone's changes (/api/viewer-tv, 58-viewer-tv.sql). See README "V7". -->
+<link rel="stylesheet" href="/tv.css">
+</head>
+<body>
+<main class="tv-wait" id="wait">
+  <img class="tv-logo" src="/waytugo-logo.png" alt="WayTuGo, powered by 1PointUSA">
+  <h1>See your WayTuGo on this screen</h1>
+  <ol class="tv-steps">
+    <li>On your phone, open <strong>waytugo.com/waytugo-viewer</strong></li>
+    <li>Tap <strong>Show on a TV</strong></li>
+    <li>Enter this code:</li>
+  </ol>
+  <div class="tv-code" id="code" aria-live="polite">····</div>
+  <p class="tv-note" id="note">Getting a code…</p>
+  <div class="tv-buttons">
+    <button type="button" class="tv-btn" id="full">Full screen</button>
+    <button type="button" class="tv-btn tv-main" id="again" hidden>Show a new code</button>
+  </div>
+</main>
+<div class="tv-show" id="show" hidden>
+  <div class="tv-screen" id="screen"><iframe id="scr" title="Your WayTuGo preview" tabindex="-1"></iframe></div>
+</div>
+<script type="module" src="/tv.js"></script>
+</body>
+</html>

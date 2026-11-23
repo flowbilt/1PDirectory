@@ -18,9 +18,9 @@ const CODE_ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const newCode = () => Array.from({ length: 6 }, () => CODE_ALPHA[Math.floor(Math.random() * CODE_ALPHA.length)]).join("");
 
 export function createFake() {
-  const T = { organizations: [], profiles: [], properties: [], directories: [], tenants: [], screens: [], audit_log: [], devices: [], device_commands: [], device_daily: [], wifi_networks: [], prepare_codes: [], alert_recipients: [], mail_settings: [], togo_scans: [], companies: [], people: [], layouts: [], layout_versions: [], layout_images: [], menu_scans: [], menus: [], menu_revisions: [], sample_links: [], viewer_visits: [], viewer_page_loads: [], viewer_email_settings: [], viewer_email_sends: [], viewer_saved: [], viewer_contacts: [] };
+  const T = { organizations: [], profiles: [], properties: [], directories: [], tenants: [], screens: [], audit_log: [], devices: [], device_commands: [], device_daily: [], wifi_networks: [], prepare_codes: [], alert_recipients: [], mail_settings: [], togo_scans: [], companies: [], people: [], layouts: [], layout_versions: [], layout_images: [], menu_scans: [], menus: [], menu_revisions: [], sample_links: [], viewer_visits: [], viewer_page_loads: [], viewer_email_settings: [], viewer_email_sends: [], viewer_saved: [], viewer_contacts: [], viewer_tv: [], viewer_tv_tries: [] };
   const storage = new Map();   // bucket/path -> { bytes, mime, cacheControl } (E1b)
-  const SERVICE_ONLY = new Set(["togo_scans", "devices", "device_commands", "device_daily", "wifi_networks", "prepare_codes", "alert_recipients", "mail_settings", "menu_scans", "viewer_email_settings", "viewer_email_sends"]); // row-level security on, no policies: server key only
+  const SERVICE_ONLY = new Set(["togo_scans", "devices", "device_commands", "device_daily", "wifi_networks", "prepare_codes", "alert_recipients", "mail_settings", "menu_scans", "viewer_email_settings", "viewer_email_sends", "viewer_tv", "viewer_tv_tries"]); // row-level security on, no policies: server key only
   // Columns of screens signed-in users may read (supabase/06-trust.sql, plus sizes from 18 and no_cec from 21). hardware is server-only.
   const SCREEN_COLS = new Set(["id", "directory_id", "key", "name", "location_note", "orientation", "last_seen", "last_report", "identify_until", "created_at", "sizes", "no_cec", "hide_powered_by", "touch", "screen_inches", "touch_idle_s", "layout_id", "property_id"]);
   const users = new Map(); // id -> {id,email,password,last_sign_in_at,invited_at,user_metadata}
@@ -416,6 +416,9 @@ export function createFake() {
   const addDays = (day, n) => new Date(Date.parse(day + "T12:00:00Z") + n * 86400_000).toISOString().slice(0, 10);
   // Functions signed-in users may call (they check access themselves); the rest are server-only
   const USER_FUNCS = new Set(["set_screen_sizes", "togo_scan_count", "togo_replace_code", "menu_scan_count", "menu_save", "menu_restore", "menu_switch"]);
+  // 58-viewer-tv.sql viewer_tv_tidy: a code unused for 10 minutes, a pairing 2 hours after its last change; old wrong tries
+  const tvStale = (x) => (!x.paired_at && Date.parse(x.created_at) < Date.now() - 6e5) || (x.paired_at && Date.parse(x.changed_at) < Date.now() - 72e5);
+  const tvTidy = () => { T.viewer_tv = T.viewer_tv.filter((x) => !tvStale(x)); T.viewer_tv_tries = T.viewer_tv_tries.filter((x) => Date.parse(x.at) > Date.now() - 6e5); };
   const FUNCS = {
     // Mirror of 18-sizes.sql and 22-widget-sizes.sql (SIZE_RANGES, exported below)
     set_screen_sizes({ p_screen, p_sizes = {} }, who) {
@@ -691,6 +694,48 @@ export function createFake() {
       if (T.viewer_contacts.filter((x) => x.visit === p_visit).length >= 3) return "visit-limit";
       T.viewer_contacts.push({ id: T.viewer_contacts.length + 1, at: now(), expires_at: new Date(nowMs + 365 * 864e5).toISOString(), visit: p_visit, email: p_email, wording: p_wording,
         code: SAVED_RE.test(p_code || "") ? p_code : null });
+      return null;
+    },
+    // 58-viewer-tv.sql: Show on a TV (the site only): codes 1000 to 9999, unused after 10 minutes, one phone per code,
+    // 5 wrong codes a visit, 300 TVs at once, a pairing gone 2 hours after its last change
+    viewer_tv_new({ p_tv_hash }) {
+      if (!/^[0-9a-f]{64}$/.test(p_tv_hash || "")) return { error: "bad" };
+      tvTidy();
+      if (T.viewer_tv.length >= 300) return { error: "busy" };
+      let code; do { code = String(1000 + randomInt(9000)); } while (T.viewer_tv.some((x) => x.code === code));
+      T.viewer_tv.push({ code, tv_hash: p_tv_hash, phone_hash: null, created_at: now(), paired_at: null, changed_at: now(), visit: null, config: null, logo: null, photo: null, version: 0, pics_version: 0 });
+      return { code, expires_at: new Date(Date.now() + 6e5).toISOString() };
+    },
+    viewer_tv_poll({ p_code, p_tv_hash, p_version = 0, p_pics_version = 0 }) {
+      const r = T.viewer_tv.find((x) => x.code === p_code && x.tv_hash === p_tv_hash);
+      if (!r || tvStale(r)) return { state: "gone" };
+      if (!r.paired_at) return { state: "waiting", expires_at: new Date(Date.parse(r.created_at) + 6e5).toISOString() };
+      return { state: "paired", version: r.version, pics_version: r.pics_version, ...(r.version > (p_version || 0) && r.config ? { config: r.config } : {}),
+        ...(r.pics_version > (p_pics_version || 0) ? { pics: true, logo: r.logo, photo: r.photo } : {}) };
+    },
+    viewer_tv_pair({ p_code, p_visit, p_phone_hash }) {
+      if (!p_visit || !/^[0-9a-f]{64}$/.test(p_phone_hash || "")) return "bad";
+      tvTidy();
+      if (!T.viewer_visits.some((v) => v.id === p_visit && Date.parse(v.started_at) > Date.now() - 864e5)) return "visit";
+      if (T.viewer_tv_tries.filter((x) => x.visit === p_visit).length >= 5) return "tries";
+      const r = T.viewer_tv.find((x) => x.code === p_code);
+      if (!r || !/^[0-9]{4}$/.test(p_code || "")) { T.viewer_tv_tries.push({ at: now(), visit: p_visit }); return "unknown"; }
+      if (r.paired_at) { T.viewer_tv_tries.push({ at: now(), visit: p_visit }); return "used"; }
+      Object.assign(r, { paired_at: now(), changed_at: now(), phone_hash: p_phone_hash, visit: p_visit });
+      return null;
+    },
+    viewer_tv_show({ p_code, p_phone_hash, p_config, p_pics = false, p_logo = null, p_photo = null }) {
+      { const problem = viewerConfigProblem(p_config); if (problem) throw Object.assign(new Error(problem), { status: 400 }); }
+      const ok = (v) => v == null || (/^data:image\/(png|jpeg);base64,/.test(v) && v.length <= 2000000);
+      if (p_pics && (!ok(p_logo) || !ok(p_photo))) return { error: "picture" };
+      const r = T.viewer_tv.find((x) => x.code === p_code && x.phone_hash === p_phone_hash && x.paired_at && !tvStale(x));
+      if (!r) return { error: "gone" };
+      Object.assign(r, { config: p_config, version: r.version + 1, changed_at: now() });
+      if (p_pics) Object.assign(r, { logo: p_logo, photo: p_photo, pics_version: r.pics_version + 1 });
+      return { version: r.version };
+    },
+    viewer_tv_stop({ p_code, p_hash }) {
+      T.viewer_tv = T.viewer_tv.filter((x) => !(x.code === p_code && (x.phone_hash === p_hash || x.tv_hash === p_hash)));
       return null;
     },
     // 54-viewer-events.sql: a load of waytugo.com's viewer page, kept once per code (the site only)

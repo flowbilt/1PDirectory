@@ -27,6 +27,12 @@
 // a Copy saves a link too and puts it in the email, and has an unticked box: "WayTuGo (1Point USA) may contact me about
 // this directory" (only then is the address kept). Request a Quote's summary ends with the link when the design shown
 // is the one saved. More events: configuration_saved, saved_link_opened, saved_link_shared, directory_email_requested.
+//
+// V7 (DP-15, Scot 2026-11-22/23: demos): Show on a TV. The TV opens waytugo.com/tv (tv.html) and shows a 4-digit code;
+// Show on a TV (under See My Directory, and in the full view) takes it (/api/viewer-tv, 58-viewer-tv.sql), and from
+// then on each change goes to the TV (the pictures only when they change). Stop showing ends it (or 2 hours without a
+// change); the pairing is kept in this tab, so a reload carries on (sending again only after the next change). More
+// events: tv_paired, tv_stopped.
 import { normalizeConfig, sampleDirectory, sampleRows, summary, typeSamples, menuDraft, menuRows, imageName, KINDS, LIMITS, SLIDER_MAX, MENU_LOOKS, savedCode, savedLink } from "/viewer-sample.mjs";
 // (V5c: viewer-snap.mjs, the picture maker, is loaded only when Save / Share is opened: less to load before the preview)
 
@@ -181,7 +187,7 @@ function draw() {
       form.elements.name.placeholder = M.payload?.brand?.name ? `e.g. ${M.payload.brand.name}` : "e.g. Main Street Grill";
       $("hint").textContent = "A sample menu from WayTuGo: the items and prices are examples. Your board is made from your own menu.";
       fit();
-      if (M.payload) { frame.contentWindow?.postMessage({ type: "layout-draft", data: menuDraft(M.payload, c, { ownLogo: own.logo?.url || "" }) }, location.origin); previewDrawn(); initialized(); }
+      if (M.payload) { frame.contentWindow?.postMessage({ type: "layout-draft", data: menuDraft(M.payload, c, { ownLogo: own.logo?.url || "" }) }, location.origin); previewDrawn(); initialized(); tvSoon(); }
       seeLabel(c);
       if (V.changes > 0 && !V.previewTold) { V.previewTold = true; tell({ type: "event", name: "viewer_preview_shown", kind: c.kind }); }
       return;
@@ -197,6 +203,7 @@ function draw() {
     seeLabel(c);
     previewDrawn(); initialized();
     if (V.changes > 0 && !V.previewTold) { V.previewTold = true; tell({ type: "event", name: "viewer_preview_shown", kind: c.kind }); }
+    tvSoon();   // V7
   }, 120);
 }
 // ── V5c: the preview's first draw. The frame's address is set here, once this is listening (it was in the page, so
@@ -709,6 +716,75 @@ async function openSaved(codeIn) {
   }
 }
 
+// ── V7: Show on a TV. The pairing (its code and this phone's secret) is kept in this tab; after a reload the TV keeps
+// what it shows until the visitor changes something here.
+const TVS = { code: "", phone: "", sentPics: "", busy: false, again: false, timer: 0, hold: false };
+try { const k = JSON.parse(sessionStorage.getItem("wtg-viewer-tv") || "null"); if (k?.code && k?.phone) Object.assign(TVS, { code: k.code, phone: k.phone, hold: true }); } catch { /* none */ }
+const saveTV = () => { try { if (TVS.code) sessionStorage.setItem("wtg-viewer-tv", JSON.stringify({ code: TVS.code, phone: TVS.phone })); else sessionStorage.removeItem("wtg-viewer-tv"); } catch { /* this tab only */ } };
+const picsNow = () => { const pic = (p) => (p ? `${p.url.length}:${p.url.slice(-48)}` : "-"); return `${pic(own.logo)}|${pic(own.photo)}`; };
+function tvShowState(msg = "") {
+  const on = !!TVS.code;
+  $("tv-pair").hidden = on; $("tv-on").hidden = !on;
+  $("tv-note").hidden = !on; $("tv-note-text").textContent = on ? `Showing on your TV (code ${TVS.code}).` : "";
+  for (const b of [$("tv-btn"), $("full-tv")]) { b.classList.toggle("on", on); b.querySelector(".tv-label").textContent = on ? "Showing on your TV" : "Show on a TV"; }
+  $("tv-msg").textContent = msg; $("tv-msg").classList.remove("bad");
+}
+function tvSoon() { if (!TVS.code || TVS.hold) return; clearTimeout(TVS.timer); TVS.timer = setTimeout(tvSend, 400); }
+async function tvSend() {
+  if (!TVS.code) return;
+  if (TVS.busy) { TVS.again = true; return; }
+  TVS.busy = true; TVS.again = false;
+  try {
+    const c = choices(), fp = picsNow(), pics = fp !== TVS.sentPics;
+    const r = await fetch("/api/viewer-tv", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "show", code: TVS.code, phone: TVS.phone, config: c, pics,
+        ...(pics ? { logo: c.logo === "own" ? await forSaving(own.logo, true) : null, photo: c.photo === "own" ? await forSaving(own.photo, false) : null } : {}) }) });
+    if (r.status === 410) { tvEnded("The TV isn't showing your design anymore (it was closed, or 2 hours passed). Connect again to show it."); return; }
+    if (r.ok && pics) TVS.sentPics = fp;
+  } catch { /* the next change tries again */ }
+  finally { TVS.busy = false; if (TVS.again && TVS.code) tvSoon(); }
+}
+function tvEnded(msg) { Object.assign(TVS, { code: "", phone: "", sentPics: "", hold: false }); saveTV(); tvShowState(msg); if (msg) { $("tv-note").hidden = false; $("tv-note-text").textContent = msg; $("tv-note-stop").hidden = true; } }
+function openTV() {
+  const d = $("tvdlg"); tvShowState();
+  if (!d.open) { try { d.showModal(); } catch { d.setAttribute("open", ""); } }
+  if (!TVS.code) setTimeout(() => $("tv-code").focus(), 50);
+}
+$("tv-btn").addEventListener("click", openTV);
+$("full-tv").addEventListener("click", openTV);
+$("tv-close").addEventListener("click", () => $("tvdlg").close());
+$("tv-code").addEventListener("input", (e) => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); });
+$("tv-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const code = $("tv-code").value.replace(/\D/g, "");
+  const msg = (t, bad = false) => { $("tv-msg").textContent = t; $("tv-msg").classList.toggle("bad", bad); };
+  if (!/^\d{4}$/.test(code)) { msg("Enter the 4 digits shown on the TV.", true); return; }
+  $("tv-connect").disabled = true; msg("Connecting…");
+  try {
+    const r = await fetch("/api/viewer-tv", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "pair", code, visit: V.id }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.phone) throw new Error(d.error || "Couldn't connect to the TV. Please try again.");
+    Object.assign(TVS, { code, phone: d.phone, sentPics: "", hold: false }); saveTV();
+    $("tv-code").value = ""; $("tv-note-stop").hidden = false;
+    V.touched = true; ev("tv_paired"); keep(true);
+    tvShowState("Connected. Your design is on its way to the TV.");
+    await tvSend();
+  } catch (err) { msg(err.message, true); }
+  finally { $("tv-connect").disabled = false; }
+});
+async function tvStop() {
+  const { code: c, phone } = TVS; if (!c) return;
+  tvEnded(""); $("tv-note").hidden = true; $("tv-note-stop").hidden = false;
+  ev("tv_stopped"); keep(true);
+  tvShowState("Stopped. The TV shows a new code.");
+  try { await fetch("/api/viewer-tv", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "stop", code: c, phone }), keepalive: true }); } catch { /* it ends by itself after 2 hours */ }
+}
+$("tv-stop").addEventListener("click", tvStop);
+$("tv-note-stop").addEventListener("click", tvStop);
+form.addEventListener("input", () => { TVS.hold = false; });   // after a reload: sent again once something changes
+form.addEventListener("change", () => { TVS.hold = false; });
+tvShowState();
+
 // ── the page's height, for the frame that holds it
 let lastHeight = 0;
 const tellHeight = () => { if (!parentOrigin || F.open) return; const px = Math.ceil(document.documentElement.scrollHeight); if (px !== lastHeight) { lastHeight = px; tell({ type: "height", px }); } };
@@ -720,4 +796,4 @@ window.addEventListener("pageshow", (e) => { if (e.persisted) { if (F.open) clos
 tell({ type: "event", name: "viewer_start", kind: choices().kind });
 phoneSetup(); fit(); draw();
 if (savedFrom) openSaved(savedFrom);   // V6
-window.Viewer = { visit: V, state: S, choices, KINDS, typed, own, full: F, saved: L };   // for the browser checks
+window.Viewer = { visit: V, state: S, choices, KINDS, typed, own, full: F, saved: L, tv: TVS };   // for the browser checks

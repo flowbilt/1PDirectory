@@ -77,6 +77,8 @@
     <form class="vw-controls" id="controls" autocomplete="off" onsubmit="return false">
       <!-- V6: opened from a saved link (or the link has expired) -->
       <p class="vw-saved-note" id="saved-note" role="status" hidden></p>
+      <!-- V7: showing on a TV -->
+      <p class="vw-saved-note vw-tv-note" id="tv-note" role="status" hidden><span id="tv-note-text"></span> <button type="button" class="vw-link" id="tv-note-stop">Stop showing</button></p>
       <fieldset class="vw-step">
         <legend><span class="vw-num">1</span> Choose a display</legend>
         <div class="vw-kinds" role="radiogroup" aria-label="Display">
@@ -199,6 +201,8 @@
         <button type="button" class="vw-see-btn" id="see"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span id="see-label">See My Directory</span></button>
         <span class="vw-see-line" id="see-line">View your directory full screen.</span>
       </div>
+      <!-- V7 (DP-15): Show on a TV (the TV opens waytugo.com/tv and shows a code) -->
+      <button type="button" class="vw-link vw-tv-link" id="tv-btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v12H3zM8 21h8M12 17v4"/></svg> <span class="tv-label">Show on a TV</span></button>
       <p class="vw-hint" id="hint">Sample names, suites and phone numbers are invented for this preview.</p>
     </section>
   </div>
@@ -220,6 +224,7 @@
   <div class="vw-full-actions">
     <button type="button" class="vw-quote" id="full-quote">Request a Quote</button>
     <button type="button" class="vw-save" id="full-save">Save / Share</button>
+    <button type="button" class="vw-link vw-tv-link vw-full-tv" id="full-tv"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v12H3zM8 21h8M12 17v4"/></svg> <span class="tv-label">Show on a TV</span></button>
   </div>
   <div class="vw-sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <h2 id="sheet-title">Save or share your preview</h2>
@@ -255,6 +260,24 @@
     <button type="button" class="vw-link vw-sheet-close" id="sheet-close">Close</button>
   </div>
 </div>
+<!-- V7 (DP-15): Show on a TV: the code the TV shows, then Stop showing -->
+<dialog class="vw-tvdlg" id="tvdlg" aria-labelledby="tvdlg-title">
+  <h2 id="tvdlg-title">Show on a TV</h2>
+  <div id="tv-pair">
+    <p>On the TV, open <strong>waytugo.com/tv</strong> in its web browser (a Fire TV stick, a laptop on HDMI or a smart TV). Enter the 4-digit code it shows:</p>
+    <form class="vw-mail-row" id="tv-form" novalidate>
+      <input id="tv-code" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="1234" aria-label="The code on the TV">
+      <button type="submit" class="vw-quote" id="tv-connect">Connect</button>
+    </form>
+  </div>
+  <div id="tv-on" hidden>
+    <p><strong>Showing on your TV.</strong> Every change you make here shows there within a couple of seconds.</p>
+    <button type="button" class="vw-save" id="tv-stop">Stop showing</button>
+  </div>
+  <p class="vw-sheet-msg" id="tv-msg" role="status"></p>
+  <p class="vw-sheet-note">Your design, with your logo and photo, goes to the TV only while it's connected, and is deleted when you stop (or after 2 hours without a change).</p>
+  <button type="button" class="vw-link vw-sheet-close" id="tv-close">Close</button>
+</dialog>
 <script type="module" src="/viewer.js"></script>
 </body>
 </html>

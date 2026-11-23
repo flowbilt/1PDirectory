@@ -2568,6 +2568,63 @@ try {
     await q.close(); await ph.close();
   });
 
+  await check("V7: Show on a TV: the TV page shows a 4-digit code; on a phone, Show on a TV (in the full view) refuses a wrong code and takes the right one; the TV draws the phone's design full size (their logo included) and follows a change; a reload of the phone keeps the pairing and the TV keeps its design until the next change; Stop showing gives the TV a new code; signed in, the console's Shown on a TV", async () => {
+    const tv = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+    const errs = []; tv.on("pageerror", (e) => errs.push(`tv: ${e}`));
+    await tv.goto(`${B}/tv.html`);
+    await tv.waitForFunction(() => /^\d{4}$/.test(document.getElementById("code").textContent), null, { timeout: 15000 });
+    const code1 = await tv.textContent("#code");
+    assert(await tv.isVisible("#full") && (await tv.textContent("#wait")).includes("Show on a TV"), "the code screen");
+    await shot(tv, "v7-tv-code");
+    const ph = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" });
+    const p = await ph.newPage(); p.on("pageerror", (e) => errs.push(`phone: ${e}`));
+    await p.goto(`${B}/viewer.html`); await p.waitForTimeout(2500);
+    await p.fill('input[name="name"]', "Demo Tower"); await p.locator('input[name="name"]').blur();
+    await p.locator('.vw-pic[data-pic="logo"] input[type=file]').setInputFiles("public/waytugo-logo.png"); await p.waitForTimeout(1000);
+    const id = await p.evaluate(() => window.Viewer.visit.id);
+    await p.click("#pv-tap"); await p.waitForTimeout(900);
+    assert(await p.isVisible("#full-tv"), "Show on a TV in the full view");
+    await p.click("#full-tv"); await p.waitForTimeout(300);
+    assert(await p.isVisible("#tvdlg") && (await p.textContent("#tvdlg")).includes("waytugo.com/tv"), "the dialog");
+    await p.fill("#tv-code", "0000"); await p.click("#tv-connect"); await p.waitForTimeout(800);
+    assert(/isn't showing/.test(await p.textContent("#tv-msg")), await p.textContent("#tv-msg"));
+    await p.fill("#tv-code", code1); await p.click("#tv-connect");
+    await p.waitForSelector("#tv-on:not([hidden])", { timeout: 10000 });
+    await shot(p, "v7-phone-connected");
+    // the TV draws it, full size, with their logo
+    await tv.waitForSelector("#show:not([hidden])", { timeout: 15000 });
+    const scr = tv.frameLocator("#scr");
+    await tv.waitForFunction(() => { try { return document.getElementById("scr").contentDocument.body.textContent.includes("Demo Tower"); } catch { return false; } }, null, { timeout: 15000 });
+    assert(((await scr.locator("#logo").getAttribute("src")) || "").startsWith("data:image/png"), "their logo on the TV");
+    const sb6 = await tv.locator("#screen").boundingBox();
+    assert(Math.abs(sb6.height - 720) < 2 && Math.abs(sb6.width - 405) < 3, `portrait, the TV's full height: ${JSON.stringify(sb6)}`);
+    await shot(tv, "v7-tv-showing");
+    // a change follows
+    await p.click("#tv-close"); await p.click("#full-back"); await p.waitForTimeout(400);
+    await p.fill('input[name="name"]', "Demo Tower Two"); await p.locator('input[name="name"]').blur();
+    await tv.waitForFunction(() => { try { return document.getElementById("scr").contentDocument.body.textContent.includes("Demo Tower Two"); } catch { return false; } }, null, { timeout: 10000 });
+    assert(await p.isVisible("#tv-note") && (await p.textContent("#tv-note")).includes(code1), "the note");
+    // a reload keeps the pairing; the TV keeps its design until the next change
+    await p.reload(); await p.waitForTimeout(3000);
+    assert(await p.isVisible("#tv-note") && await p.evaluate(() => window.Viewer.tv.code) === code1, "kept in the tab");
+    await tv.waitForTimeout(2500);
+    assert((await scr.locator("body").textContent()).includes("Demo Tower Two"), "the TV kept its design over the reload");
+    await p.fill('input[name="name"]', "Demo Tower Three"); await p.locator('input[name="name"]').blur();
+    await tv.waitForFunction(() => { try { return document.getElementById("scr").contentDocument.body.textContent.includes("Demo Tower Three"); } catch { return false; } }, null, { timeout: 10000 });
+    // Stop showing: the TV shows a new code
+    await p.click("#tv-note-stop"); await p.waitForTimeout(500);
+    assert(await p.isHidden("#tv-note") && await p.evaluate(() => !window.Viewer.tv.code), "stopped");
+    await tv.waitForFunction((old) => !document.getElementById("wait").hidden && /^\d{4}$/.test(document.getElementById("code").textContent) && document.getElementById("code").textContent !== old, code1, { timeout: 15000 });
+    await p.waitForTimeout(5500);
+    const row = await visitOf(id);
+    assert(row.events.tv_paired === 1 && row.events.tv_stopped === 1, JSON.stringify(row.events));
+    // signed in: the console
+    await boss.goto(`${B}/console.html#viewer`); await boss.reload(); await boss.waitForTimeout(3000);
+    assert((await boss.textContent(`#viewer-rows tr[data-id="${id}"]`)).includes("Shown on a TV") && (await boss.textContent("#viewer-breakdown")).includes("Shown on a TV"), "the console");
+    assert(!errs.length, errs.join(" | "));
+    await tv.close(); await ph.close();
+  });
+
   await check("V5e: a page loaded off screen (hidden, as an app loading it ahead of a tap) is a background load until it's seen, then a visit like any other; in the console, background loads apart, quick exits marked, and every step after Stayed 3 s or more counted among those who stayed", async () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await ctx.addInitScript(() => { let hidden = true; window.__show = () => { hidden = false; document.dispatchEvent(new Event("visibilitychange")); };
@@ -2601,7 +2658,7 @@ try {
     const [dl] = await Promise.all([boss.waitForEvent("download"), boss.click("#viewer-csv")]);
     const csv = readFileSync(await dl.path(), "utf8").split("\r\n");
     const line = (code) => csv.find((l) => l.startsWith(code));
-    assert(line(bg.slice(0, 8).toUpperCase()).endsWith(",no,yes,no,0,,0,0,,no,") && line(quick.slice(0, 8).toUpperCase()).endsWith(",yes,no,no,0,,0,0,,no,"), `${line(bg.slice(0, 8).toUpperCase()).slice(-20)} | ${line(quick.slice(0, 8).toUpperCase()).slice(-20)}`);
+    assert(line(bg.slice(0, 8).toUpperCase()).endsWith(",no,yes,no,0,,0,0,,no,,0") && line(quick.slice(0, 8).toUpperCase()).endsWith(",yes,no,no,0,,0,0,,no,,0"), `${line(bg.slice(0, 8).toUpperCase()).slice(-20)} | ${line(quick.slice(0, 8).toUpperCase()).slice(-20)}`);
     for (const x of [bg, quick, id]) await sb(`viewer_visits?id=eq.${x}`, { method: "DELETE" });
   });
 
@@ -2631,7 +2688,7 @@ try {
     await shot(boss, "v5-console-funnel");
     const [dl] = await Promise.all([boss.waitForEvent("download"), boss.click("#viewer-csv")]);
     const csv = readFileSync(await dl.path(), "utf8"), head = csv.split("\r\n")[0];
-    assert(head.endsWith("last_active,device,browser,page_loads,viewer_started,start_ms,edits,full_previews,downloads,shares_started,shares_completed,emails_sent,quote_opened,quote_sent,snapshots,send_failures,viewer_failed,from_page_load,seen,background_load,stayed_3s,links_saved,saved_codes,links_shared,emails_requested,opened_from_link,contact_ok,contact_email") && csv.includes("facebook"), head);   // (V6: seven more)
+    assert(head.endsWith("last_active,device,browser,page_loads,viewer_started,start_ms,edits,full_previews,downloads,shares_started,shares_completed,emails_sent,quote_opened,quote_sent,snapshots,send_failures,viewer_failed,from_page_load,seen,background_load,stayed_3s,links_saved,saved_codes,links_shared,emails_requested,opened_from_link,contact_ok,contact_email,tv_paired") && csv.includes("facebook"), head);   // (V6: seven more; V7: one)
     // engaged: 30 s and 2 edits (V5); a V5 visit with 9 keystroke changes but 1 edit isn't
     const e1 = await boss.evaluate(async () => { const m = await import("/console-viewer.js"); return [m.engaged({ seconds: 40, changes: 9, events: { viewer_page_loaded: 1, configuration_edited: 1 } }), m.engaged({ seconds: 40, changes: 1, events: { configuration_edited: 2 } }), m.engaged({ seconds: 40, changes: 3 })]; });
     assert(JSON.stringify(e1) === "[false,true,true]", JSON.stringify(e1));

@@ -15,6 +15,8 @@
 // photo with them) and the visitors who asked to be contacted (viewer_contacts). A visit opened from a link has its
 // code in its source ("saved"). Here: a Saved a link step, From link and Contact OK on the visits, the Saved links and
 // Asked to be contacted lists (each with Delete), and more CSV columns.
+// V7 (DP-15): Show on a TV: a Shown on a TV step and badge, and a CSV column (tv_paired). The pairings themselves
+// aren't kept (58-viewer-tv.sql deletes them when they end).
 import { normalizeConfig, sampleDirectory, summary, menuDraft, KINDS, TYPES, MENU_LOOKS } from "/viewer-sample.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -55,6 +57,7 @@ export function did(r) {
     // V6: saved a link, shared it (copied or sent), asked for the email; opened from a link (its code)
     savedLink: n(r, "configuration_saved"), linkShared: n(r, "saved_link_shared"), emailAsked: n(r, "directory_email_requested"),
     fromLink: r.source?.saved || "",
+    tv: n(r, "tv_paired"),   // V7: shown on a TV
     quoteOpened: !!r.quote || n(r, "quote_form_opened") > 0, quoteSent: r.quote === "sent" || n(r, "quote_submitted") > 0,
     failed: n(r, "viewer_error") > 0,
     // V5e: a background load (the page loaded off screen and was never seen); visits from before V5e count as seen
@@ -86,7 +89,7 @@ const deviceOf = (r) => (r.device ? [DEVICES[r.device], BROWSERS[r.browser]].fil
 // V5e: every step after "stayed" counts only visitors who stayed, and its percentage is of them; background loads are
 // counted apart and left out
 export function funnel(list, pageLoads = null) {
-  const f = { visits: list.length, background: 0, stayed: 0, started: 0, edited: 0, full: 0, saved: 0, shared: 0, links: 0, fromLinks: 0, quotes: 0, sent: 0, engaged: 0, seconds: 0, failed: 0, failures: 0, pageLoads: pageLoads == null ? null : pageLoads.length, loadsWithout: 0 };
+  const f = { visits: list.length, background: 0, stayed: 0, started: 0, edited: 0, full: 0, saved: 0, shared: 0, links: 0, fromLinks: 0, tv: 0, quotes: 0, sent: 0, engaged: 0, seconds: 0, failed: 0, failures: 0, pageLoads: pageLoads == null ? null : pageLoads.length, loadsWithout: 0 };
   for (const r of list) {
     const d = did(r);
     f.failed += d.failed ? 1 : 0; f.failures += r.failures > 0 ? 1 : 0;
@@ -96,6 +99,7 @@ export function funnel(list, pageLoads = null) {
     f.started += d.started ? 1 : 0; f.edited += d.edited ? 1 : 0; f.full += d.full > 0 ? 1 : 0; f.saved += saved(d) ? 1 : 0; f.shared += d.shared > 0 ? 1 : 0;
     f.quotes += d.quoteOpened ? 1 : 0; f.sent += d.quoteSent ? 1 : 0; f.engaged += engaged(r) ? 1 : 0; f.seconds += r.seconds || 0;
     f.links += d.savedLink > 0 ? 1 : 0; f.fromLinks += d.fromLink ? 1 : 0;   // V6
+    f.tv += d.tv > 0 ? 1 : 0;   // V7
   }
   if (pageLoads) { const seen = new Set(list.map((r) => r.page_load).filter(Boolean)); f.loadsWithout = pageLoads.filter((l) => !seen.has(l.id)).length; }
   return f;
@@ -121,7 +125,7 @@ function funnelHtml(f) {
   const step = (label, v, of, note = "") => `<div class="viewer-step"><div class="viewer-step-n">${v}</div><div class="viewer-step-l">${esc(label)}</div><div class="sub">${of == null ? "&nbsp;" : pct(v, of)}${note}</div></div>`;
   return `<div class="viewer-funnel">${f.pageLoads != null ? step("Page loads on waytugo.com", f.pageLoads, null) : ""}${step("Viewer visits", f.visits, null)}${step("Background loads", f.background, null)}`
     + `${step("Stayed 3 s or more", f.stayed, f.visits - f.background)}${step("Viewer started", f.started, f.stayed)}`
-    + `${step("Edited something", f.edited, f.stayed)}${step("Full screen", f.full, f.stayed)}${step("Saved or shared", f.saved, f.stayed)}${step("Saved a link", f.links, f.stayed)}${step("Quote form opened", f.quotes, f.stayed)}${step("Quote sent", f.sent, f.stayed)}</div>`
+    + `${step("Edited something", f.edited, f.stayed)}${step("Full screen", f.full, f.stayed)}${step("Saved or shared", f.saved, f.stayed)}${step("Saved a link", f.links, f.stayed)}${step("Shown on a TV", f.tv, f.stayed)}${step("Quote form opened", f.quotes, f.stayed)}${step("Quote sent", f.sent, f.stayed)}</div>`
     + `<p class="hint"><strong>Stayed 3 s or more</strong> is of the visits that weren't background loads; the steps after it count only those visitors, and their percentages are of them (quick exits, often accidental taps on an ad, would hide the real figures). A <strong>background load</strong> is the page loaded off screen (the browser said it was hidden or being prepared ahead of a tap) and never seen: left out (counted from V5e). ${f.pageLoads ? `<strong>${f.loadsWithout}</strong> page load${f.loadsWithout === 1 ? "" : "s"} on waytugo.com had no viewer visit (the visitor left before the viewer started, or it didn't load). ` : ""}`
     + `${f.fromLinks ? `<strong>${f.fromLinks}</strong> visit${f.fromLinks === 1 ? " was" : "s were"} opened from a saved link (counted in the steps like any other). ` : ""}`
     + `${f.failed ? `<strong>${f.failed}</strong> visit${f.failed === 1 ? "" : "s"} where the viewer failed to start in that browser. ` : ""}${f.failures ? `<strong>${f.failures}</strong> visit${f.failures === 1 ? "" : "s"} reported sends that didn't arrive (counted, then sent again). ` : ""}`
@@ -135,7 +139,7 @@ export function toCsv(list, { saved: sv = savedRows, contacts: ct = contactRows 
   const head = ["code", "started", "location_type", "display", "building_name", "tenants", "typed_in", "screen", "look", "logo", "photo", "extras", "seconds", "changes", "engaged", "quote",
     "page", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "menu_board", "items_typed_in",
     "last_active", "device", "browser", "page_loads", "viewer_started", "start_ms", "edits", "full_previews", "downloads", "shares_started", "shares_completed", "emails_sent", "quote_opened", "quote_sent", "snapshots", "send_failures", "viewer_failed", "from_page_load", "seen", "background_load", "stayed_3s",
-    "links_saved", "saved_codes", "links_shared", "emails_requested", "opened_from_link", "contact_ok", "contact_email"];   // V6
+    "links_saved", "saved_codes", "links_shared", "emails_requested", "opened_from_link", "contact_ok", "contact_email", "tv_paired"];   // V6, V7
   const lines = list.map((r) => {
     const c = normalizeConfig(r.config), s = r.source || {}, d = did(r), none = !r.config;
     return [r.id.slice(0, 8).toUpperCase(), r.started_at, none ? "" : c.type ? TYPES[c.type] : "Not specified", none ? "" : KINDS[c.kind], none ? "" : c.name, none ? "" : c.tenants, none ? "" : (c.rows || []).filter((x) => x.name || x.suite).length,
@@ -145,7 +149,7 @@ export function toCsv(list, { saved: sv = savedRows, contacts: ct = contactRows 
       r.updated_at || "", r.device || "", r.browser || "", d.v5 ? d.loads : "", d.started ? "yes" : "no", r.init_ms ?? "", d.edits ?? "", d.full, d.downloaded, d.shareStarted, d.shared, d.emailed,
       d.quoteOpened ? "yes" : "no", d.quoteSent ? "yes" : "no", (r.snapshots || []).length, r.failures || 0, d.failed ? "yes" : "no", r.page_load ? "yes" : "",
       d.v5 && (n(r, "viewer_seen") || n(r, "viewer_loaded_unseen")) ? (n(r, "viewer_seen") ? "yes" : "no") : "", d.background ? "yes" : "no", stayed(r) ? "yes" : "no",
-      d.savedLink, savedOf(r.id).map((x) => x.code).join(" "), d.linkShared, d.emailAsked, d.fromLink, contactsOf(r.id).length ? "yes" : "no", contactsOf(r.id).map((x) => x.email).join(" ")].map(cell).join(",");
+      d.savedLink, savedOf(r.id).map((x) => x.code).join(" "), d.linkShared, d.emailAsked, d.fromLink, contactsOf(r.id).length ? "yes" : "no", contactsOf(r.id).map((x) => x.email).join(" "), d.tv].map(cell).join(",");
   });
   return [head.join(","), ...lines].join("\r\n") + "\r\n";
 }
@@ -182,6 +186,7 @@ function badges(d, r) {
     d.savedLink && `<span class="viewer-did">Saved a link${savedOf(r.id).length ? ` ${esc(savedOf(r.id).map((x) => x.code).join(", "))}` : ""}</span>`,
     d.linkShared && '<span class="viewer-did">Link shared</span>', d.fromLink && `<span class="viewer-did">From link ${esc(d.fromLink)}</span>`,
     contactsOf(r.id).length && '<span class="viewer-did lead">Contact OK</span>',
+    d.tv && `<span class="viewer-did">Shown on a TV${d.tv > 1 ? ` ×${d.tv}` : ""}</span>`,
     d.failed && '<span class="viewer-did bad">Viewer failed</span>', d.background && '<span class="viewer-did">Background load</span>',
     d.v5 && !d.background && !stayed(r) && '<span class="viewer-did">Left under 3 s</span>'].filter(Boolean).join(" ");
 }

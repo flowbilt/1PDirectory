@@ -3868,7 +3868,7 @@ test("V5: the viewer's visits from the page's load: events counted (only the vie
   // the events' rules
   assert.equal(V.eventsProblem({ viewer_page_loaded: 1, full_preview_opened: 3 }), ""); assert.equal(V.eventsProblem(null), "");
   for (const bad of [[], "x", { clicked_ad: 1 }, { full_preview_opened: -1 }, { full_preview_opened: 1.5 }, { full_preview_opened: 10001 }, { full_preview_opened: "1" }]) assert.ok(V.eventsProblem(bad), JSON.stringify(bad));
-  assert.deepEqual(V.VISIT_EVENTS, ["viewer_page_loaded", "viewer_loaded_unseen", "viewer_seen", "viewer_initialized", "configuration_edited", "full_preview_opened", "full_preview_closed", "directory_image_downloaded", "directory_share_initiated", "directory_share_completed", "directory_email_requested", "directory_email_sent", "configuration_saved", "saved_link_opened", "saved_link_shared", "quote_form_opened", "quote_submitted", "viewer_error"]);   // (V6: four more)
+  assert.deepEqual(V.VISIT_EVENTS, ["viewer_page_loaded", "viewer_loaded_unseen", "viewer_seen", "viewer_initialized", "configuration_edited", "full_preview_opened", "full_preview_closed", "directory_image_downloaded", "directory_share_initiated", "directory_share_completed", "directory_email_requested", "directory_email_sent", "configuration_saved", "saved_link_opened", "saved_link_shared", "tv_paired", "tv_stopped", "quote_form_opened", "quote_submitted", "viewer_error"]);   // (V6: four more; V7: two)
   // the device and browser, as categories
   const IPHONE_FB = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/470.0.0.40.97;FBBV/123]";
   const ANDROID_IG = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Mobile Safari/537.36 Instagram 350.0.0.0.0 Android";
@@ -3921,7 +3921,7 @@ test("V5: the viewer's visits from the page's load: events counted (only the vie
   assert.ok(snap.includes("Preview created with WayTuGo · waytugo.com") && snap.includes("CONCEPT PREVIEW") && !/fetch\([^)]*api\//.test(snap), "the picture is framed and made here, nothing sent");
   // the database's rules say the same
   const sql = readFileSync(new URL("../supabase/54-viewer-events.sql", import.meta.url), "utf8");
-  for (const w of [...V.VISIT_EVENTS.filter((e) => !["directory_email_sent", "viewer_loaded_unseen", "viewer_seen", "directory_email_requested", "configuration_saved", "saved_link_opened", "saved_link_shared"].includes(e)).map((e) => `'${e}'`), "alter column config drop not null", "check (device in ('phone', 'tablet', 'desktop'))", "check (browser in ('facebook', 'instagram', 'other'))",
+  for (const w of [...V.VISIT_EVENTS.filter((e) => !["directory_email_sent", "viewer_loaded_unseen", "viewer_seen", "directory_email_requested", "configuration_saved", "saved_link_opened", "saved_link_shared", "tv_paired", "tv_stopped"].includes(e)).map((e) => `'${e}'`), "alter column config drop not null", "check (device in ('phone', 'tablet', 'desktop'))", "check (browser in ('facebook', 'instagram', 'other'))",
     "while jsonb_array_length(v_snaps) > 5", "drop function if exists public.viewer_record(uuid, jsonb, integer, integer, text, jsonb);", "grant execute on function public.viewer_page_record(uuid, jsonb, text, text) to service_role", "interval '400 days'", ">= 120", ">= 5000"]) assert.ok(sql.includes(w), w);
   const chk = readFileSync(new URL("../supabase/check-viewer-events.sql", import.meta.url), "utf8");
   assert.ok(chk.includes("ALL 8 CHECKS PASSED") && chk.includes("p_id => v_old, p_config =>"), "the check: and the code before V5 still works");
@@ -4160,10 +4160,87 @@ test("V6: saved links and permission to contact: a design saved for 12 months wi
   for (const w of ["links_saved", "saved_codes", "links_shared", "emails_requested", "opened_from_link", "contact_ok", "contact_email"]) assert.ok(con.includes(`"${w}"`), w);
   // the database's rules say the same
   const sql = readFileSync(new URL("../supabase/57-viewer-saved.sql", import.meta.url), "utf8");
-  for (const e of V.VISIT_EVENTS) assert.ok(sql.includes(`'${e}'`), e);
+  for (const e of V.VISIT_EVENTS.filter((x) => !["tv_paired", "tv_stopped"].includes(x))) assert.ok(sql.includes(`'${e}'`), e);   // (58 has V7's)
   for (const w of ["interval '12 months'", "'^[2-9ABCDEFGHJKMNPQRSTUVWXYZ]{8}$'", ">= 10 then return jsonb_build_object('error', 'visit-limit')", ">= 500", "gen_random_uuid()",
     "grant execute on function public.viewer_save(uuid, jsonb, text, text, jsonb) to service_role", "revoke all on public.viewer_contacts from anon", "create policy viewer_contacts_read on public.viewer_contacts for select to authenticated using (public.is_platform_admin())"]) assert.ok(sql.includes(w), w);
   assert.ok(!sql.includes("random() *"), "codes from a cryptographic source");
+});
+
+test("V7: Show on a TV: a TV gets a 4-digit code and a secret (only fingerprints kept), waits, and draws once a phone enters the code; the code works for one phone; the design and the pictures each fetched only when newer, the pictures only those the design uses; only the paired phone changes it; Stop showing (the phone or the TV) deletes it, pictures and all; 5 wrong codes a visit; robots and bad input refused; the TV page and the viewer's button, dialog and events; the console; the site's rules (= 58-viewer-tv.sql)", async () => {
+  const fn = (await import("../netlify/functions/viewer-tv.mjs")).default;
+  const V = await import("../public/viewer-sample.mjs");
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGPgU1DkU1BkgFAACGYBPZUHEw8AAAAASUVORK5CYII=";
+  const visit = crypto.randomUUID(), visit2 = crypto.randomUUID();
+  for (const id of [visit, visit2]) fake.T.viewer_visits.push({ id, started_at: new Date().toISOString(), updated_at: new Date().toISOString(), config: V.normalizeConfig({ v: 2 }), seconds: 0, changes: 0, quote: null, source: {}, events: {}, snapshots: [], failures: 0 });
+  const post = async (b, ua = "Mozilla/5.0 (iPhone)") => { const r = await fn(new Request("https://x/api/viewer-tv", { method: "POST", body: JSON.stringify(b), headers: { "user-agent": ua } })); return { status: r.status, d: await r.json() }; };
+  const poll = async (code, tv, v = 0, pv = 0) => (await fn(new Request(`https://x/api/viewer-tv?code=${code}&tv=${tv}&v=${v}&pv=${pv}`, { headers: { "user-agent": "Mozilla/5.0 (Linux; Android 9; AFTMM) Silk/120" } }))).json();
+  // the TV: a code (1000 to 9999) and a secret; only a fingerprint of the secret kept
+  const t = (await post({ action: "new" })).d;
+  assert.match(t.code, /^[1-9]\d{3}$/); assert.match(t.tv, /^[0-9a-f]{48}$/);
+  const row = fake.T.viewer_tv.find((x) => x.code === t.code);
+  assert.ok(row && /^[0-9a-f]{64}$/.test(row.tv_hash) && !JSON.stringify(fake.T.viewer_tv).includes(t.tv), "only a fingerprint");
+  assert.equal((await poll(t.code, t.tv)).state, "waiting");
+  assert.equal((await poll(t.code, "f".repeat(48))).state, "gone", "another secret reads nothing");
+  // the phone: a wrong code, then the right one; the code works for one phone
+  let r = await post({ action: "pair", code: t.code === "1234" ? "1235" : "1234", visit });
+  assert.equal(r.status, 404); assert.match(r.d.error, /isn't showing/);
+  r = await post({ action: "pair", code: ` ${t.code.slice(0, 2)} ${t.code.slice(2)} `, visit });   // spaces as typed
+  assert.equal(r.status, 200, JSON.stringify(r.d)); const phone = r.d.phone; assert.match(phone, /^[0-9a-f]{48}$/);
+  assert.equal((await post({ action: "pair", code: t.code, visit: visit2 })).status, 409, "already in use");
+  // the design and its pictures; the pictures only those it uses; then a change without them
+  const c = V.normalizeConfig({ v: 2, kind: "directory", name: "TV Tower", tenants: 8, shape: "portrait", logo: "own", photo: "sample" });
+  r = await post({ action: "show", code: t.code, phone, config: c, pics: true, logo: PNG, photo: PNG });
+  assert.equal(r.status, 200); assert.equal(r.d.version, 1);
+  let p = await poll(t.code, t.tv);
+  assert.ok(p.state === "paired" && p.config.name === "TV Tower" && p.logo === PNG && p.photo === null && p.pics_version === 1, JSON.stringify(p).slice(0, 200));
+  await post({ action: "show", code: t.code, phone, config: { ...c, name: "TV Tower B" }, pics: false });
+  p = await poll(t.code, t.tv, 1, 1);
+  assert.ok(p.config.name === "TV Tower B" && !("logo" in p), "the pictures only when newer");
+  p = await poll(t.code, t.tv, 2, 1);
+  assert.ok(!p.config && p.version === 2, "nothing newer");
+  assert.equal(fake.T.viewer_tv.find((x) => x.code === t.code).logo, PNG, "the pictures kept while paired");
+  // only the paired phone; choices the viewer can't make refused
+  assert.equal((await post({ action: "show", code: t.code, phone: "e".repeat(48), config: c })).status, 410);
+  assert.equal((await post({ action: "show", code: t.code, phone, config: { ...c, kind: "billboard" } })).status, 400);
+  // Stop showing: deleted, pictures and all; the TV sees it's gone; the phone's next change is told it's over
+  assert.equal((await post({ action: "stop", code: t.code, phone })).status, 200);
+  assert.ok(!fake.T.viewer_tv.some((x) => x.code === t.code), "deleted");
+  assert.equal((await poll(t.code, t.tv)).state, "gone");
+  assert.equal((await post({ action: "show", code: t.code, phone, config: c })).status, 410);
+  // the TV giving its code up
+  const t2 = (await post({ action: "new" })).d;
+  await post({ action: "stop", code: t2.code, tv: t2.tv });
+  assert.equal((await poll(t2.code, t2.tv)).state, "gone");
+  // 5 wrong codes a visit, then even a good one waits
+  const t3 = (await post({ action: "new" })).d;
+  const wrong = t3.code === "9999" ? "9998" : "9999";
+  for (let i = 0; i < 4; i++) await post({ action: "pair", code: wrong, visit: visit2 });
+  r = await post({ action: "pair", code: t3.code, visit: visit2 });
+  assert.equal(r.status, 429);   // (the 4 wrong plus the earlier "in use" make 5)
+  assert.match(r.d.error, /Too many wrong codes/);
+  // a code unused for 10 minutes is gone; a pairing 2 hours after its last change is gone
+  fake.T.viewer_tv.find((x) => x.code === t3.code).created_at = new Date(Date.now() - 11 * 60e3).toISOString();
+  assert.equal((await poll(t3.code, t3.tv)).state, "gone");
+  // refused: robots; a visit that isn't kept; bad codes
+  assert.equal((await post({ action: "new" }, "Mozilla/5.0 (compatible; Googlebot/2.1)")).status, 404);
+  assert.equal((await post({ action: "pair", code: "12a4", visit })).status, 400);
+  assert.equal((await post({ action: "pair", code: "1234", visit: crypto.randomUUID() })).status, 400);
+  assert.equal((await poll("12", "x")).state, "gone");
+  // the pages
+  const tvh = readFileSync(new URL("../public/tv.html", import.meta.url), "utf8"), tvj = readFileSync(new URL("../public/tv.js", import.meta.url), "utf8");
+  assert.ok(tvh.includes('id="code"') && tvh.includes("waytugo.com/waytugo-viewer") && tvh.includes("Show on a TV") && tvh.includes('id="full"') && tvh.includes('src="/tv.js"'));
+  assert.ok(tvj.includes("navigator.wakeLock") && tvj.includes("MAX_CODES = 6") && tvj.includes('action: "stop"') && tvj.includes("sampleDirectory(c, { ownLogo: T.logo, ownPhoto: T.photo })"));
+  const html = readFileSync(new URL("../public/viewer.html", import.meta.url), "utf8"), js = readFileSync(new URL("../public/viewer.js", import.meta.url), "utf8");
+  assert.ok(html.includes('id="tv-btn"') && html.includes('id="full-tv"') && html.includes('id="tvdlg"') && html.includes("waytugo.com/tv") && html.includes('inputmode="numeric"'));
+  for (const e of ["tv_paired", "tv_stopped"]) assert.ok(js.includes(`ev("${e}")`), e);
+  assert.ok(js.includes('sessionStorage.getItem("wtg-viewer-tv")') && js.includes("pics = fp !== TVS.sentPics"), "kept in the tab; the pictures only when they change");
+  const con = readFileSync(new URL("../public/console-viewer.js", import.meta.url), "utf8");
+  assert.ok(con.includes('step("Shown on a TV"') && con.includes('"tv_paired"];'));
+  // the database's rules say the same
+  const sql = readFileSync(new URL("../supabase/58-viewer-tv.sql", import.meta.url), "utf8");
+  for (const e of V.VISIT_EVENTS) assert.ok(sql.includes(`'${e}'`), e);
+  for (const w of ["interval '10 minutes'", "interval '2 hours'", ">= 5 then return 'tries'", ">= 300", "if r.paired_at is not null then", "gen_random_uuid()",
+    "revoke all on public.viewer_tv from anon, authenticated", "grant execute on function public.viewer_tv_pair(text, uuid, text) to service_role"]) assert.ok(sql.includes(w), w);
 });
 
 test("V5e: background loads and quick exits: the page's first script counts a load off screen (hidden or prerendered) and when it's seen; the console leaves background loads out and counts the steps among visitors who stayed 3 seconds or more", async () => {
@@ -4175,7 +4252,7 @@ test("V5e: background loads and quick exits: the page's first script counts a lo
   assert.equal(V.eventsProblem({ viewer_loaded_unseen: 2, viewer_seen: 1 }), "");
   const sql = readFileSync(new URL("../supabase/56-viewer-seen.sql", import.meta.url), "utf8");
   // (V6: 57-viewer-saved.sql has the newer list)
-  for (const e of V.VISIT_EVENTS.filter((x) => !["directory_email_requested", "configuration_saved", "saved_link_opened", "saved_link_shared"].includes(x))) assert.ok(sql.includes(`'${e}'`), e);
+  for (const e of V.VISIT_EVENTS.filter((x) => !["directory_email_requested", "configuration_saved", "saved_link_opened", "saved_link_shared", "tv_paired", "tv_stopped"].includes(x))) assert.ok(sql.includes(`'${e}'`), e);
 });
 
 let passed = 0;

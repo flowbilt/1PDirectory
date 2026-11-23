@@ -1031,6 +1031,22 @@ through waytugo.com's own inquiry form.
   `opened_from_link`, `contact_ok`, `contact_email`. waytugo.com: `waytugo-viewer-v6-handoff.md` (the `/v/:code` line
   in `_redirects`, kept in every drop like `/d/*`; `saved` passed on to the viewer; the privacy paragraph). The events
   for the analytics hub: `viewer-analytics-events.md`.
+- **V7** (DP-15, 2026-11-23; Scot: for demos; the visitor's own logo and photo go to the TV only once paired and are
+  deleted with the pairing; anyone in the public viewer, with limits; a pairing ends with Stop showing or 2 hours
+  without a change; a 4-digit code): **Show on a TV**. The TV opens `waytugo.com/tv` (waytugo.com's `_redirects`
+  sends it to `tv.html` here; `tv.js`, `tv.css`): a 4-digit code (1000 to 9999) from `/api/viewer-tv`
+  (`netlify/functions/viewer-tv.mjs`; `supabase/58-viewer-tv.sql`: `viewer_tv`, with only fingerprints of the TV's
+  and the phone's secrets, and `viewer_tv_tries`), checked every 2.5 seconds while waiting and every 1.5 once paired;
+  it draws the design on the real screen pages (index.html or board.html in preview), scaled to fill the TV, with the
+  same sample content as the viewer; the pictures fetched only when they change; Full screen; the screen kept awake
+  where the browser allows; a code unused for 10 minutes is renewed, 6 times in a row, then it waits for **Show a new
+  code** (so an idle TV stops calling the site); leaving the page gives the code up. The viewer: **Show on a TV**
+  under See My Directory and in the full view; a dialog for the code (one phone per code; 5 wrong codes a visit);
+  once paired, each change goes to the TV 0.4 seconds after it's drawn (the pictures only when they change), with a
+  note and **Stop showing**; the pairing kept in the tab (`wtg-viewer-tv`), so a reload carries on, sending again only
+  after the next change. Events `tv_paired`, `tv_stopped`. Console: a **Shown on a TV** step and badge, CSV
+  `tv_paired`. 300 TVs at once at most. waytugo.com: `waytugo-viewer-v7-handoff.md` (the `/tv` line in `_redirects`,
+  kept in every drop).
 
 ### Light and Dark directories (DP-14, D2)
 

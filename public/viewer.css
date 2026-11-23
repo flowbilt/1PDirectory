@@ -222,3 +222,16 @@ html.vw-phone .vw-pv-tap span, html.vw-touch .vw-pv-tap span { padding: 1px 8px;
 .vw-saved-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255,122,26,.12); border: 1px solid rgba(255,122,26,.45); font-size: 14px; line-height: 1.45; }
 .vw-saved-note.bad { background: rgba(255,179,138,.08); border-color: var(--line); color: var(--muted); }
 #link-url { font-size: 14px; letter-spacing: -.01em; }
+
+/* V7 (DP-15): Show on a TV: the link under See My Directory and in the full view, the dialog, the note */
+.vw-tv-link { display: flex; align-items: center; gap: 6px; margin: 10px auto 0; font-size: 15px; }
+.vw-tv-link svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.vw-tv-link.on { color: var(--orange); font-weight: 700; }
+.vw-full-tv { grid-column: 1 / -1; justify-content: center; margin: 0; padding: 4px; color: #fff; }
+.vw-tvdlg { width: min(460px, calc(100% - 24px)); background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 18px 18px 14px; z-index: 2147483600; }
+.vw-tvdlg::backdrop { background: rgba(0,0,0,.6); }
+.vw-tvdlg h2 { margin: 0 0 8px; font-size: 20px; }
+.vw-tvdlg p { margin: 0 0 10px; font-size: 15px; }
+.vw-tvdlg #tv-code { font-size: 28px; letter-spacing: .3em; text-align: center; font-variant-numeric: tabular-nums; }
+.vw-tvdlg #tv-stop { width: 100%; }
+.vw-tv-note { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
