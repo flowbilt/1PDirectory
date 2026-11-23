@@ -10,11 +10,19 @@
 // built unless "Show page loads too" is ticked. V5e: background loads apart, and the steps counted among visitors who
 // stayed 3 seconds or more. Engaged: 30 seconds and 2 real edits (Scot, 2026-11-16: "Yes"); visits
 // kept before V5 keep their old rule (30 seconds and 3 changes).
+//
+// V6 (DP-15): saved links (57-viewer-saved.sql viewer_saved: waytugo.com/v/CODE, 12 months, the visitor's own logo and
+// photo with them) and the visitors who asked to be contacted (viewer_contacts). A visit opened from a link has its
+// code in its source ("saved"). Here: a Saved a link step, From link and Contact OK on the visits, the Saved links and
+// Asked to be contacted lists (each with Delete), and more CSV columns.
 import { normalizeConfig, sampleDirectory, summary, menuDraft, KINDS, TYPES, MENU_LOOKS } from "/viewer-sample.mjs";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let rows = [], loads = [];
+let savedRows = [], contactRows = [];   // V6 (none before 57-viewer-saved.sql is run)
+const savedOf = (id) => savedRows.filter((x) => x.visit === id), contactsOf = (id) => contactRows.filter((x) => x.visit === id);
+const day = (iso) => new Date(iso).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" });
 
 const when = (iso) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const spent = (s) => (s < 60 ? `${s} s` : `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}`);
@@ -44,6 +52,9 @@ export function did(r) {
     edited: v5 ? n(r, "configuration_edited") > 0 : true,
     full: n(r, "full_preview_opened"), downloaded: n(r, "directory_image_downloaded"), shareStarted: n(r, "directory_share_initiated"), shared: n(r, "directory_share_completed"),
     emailed: n(r, "directory_email_sent"),   // V5b
+    // V6: saved a link, shared it (copied or sent), asked for the email; opened from a link (its code)
+    savedLink: n(r, "configuration_saved"), linkShared: n(r, "saved_link_shared"), emailAsked: n(r, "directory_email_requested"),
+    fromLink: r.source?.saved || "",
     quoteOpened: !!r.quote || n(r, "quote_form_opened") > 0, quoteSent: r.quote === "sent" || n(r, "quote_submitted") > 0,
     failed: n(r, "viewer_error") > 0,
     // V5e: a background load (the page loaded off screen and was never seen); visits from before V5e count as seen
@@ -60,7 +71,7 @@ export function stayed(r) {
   const span = Date.parse(r.updated_at || r.started_at) - Date.parse(r.started_at);
   return (r.seconds || 0) * 1000 >= STAYED_MS || span >= STAYED_MS || d.edits > 0 || d.full > 0 || d.quoteOpened;
 }
-const saved = (d) => d.downloaded > 0 || d.shareStarted > 0 || d.emailed > 0;
+const saved = (d) => d.downloaded > 0 || d.shareStarted > 0 || d.emailed > 0 || d.savedLink > 0 || d.linkShared > 0;
 /** Something was built or looked at closely: the list's default */
 export const built = (r) => { const d = did(r); return !d.v5 || d.edited || d.full > 0 || d.quoteOpened; };
 
@@ -75,7 +86,7 @@ const deviceOf = (r) => (r.device ? [DEVICES[r.device], BROWSERS[r.browser]].fil
 // V5e: every step after "stayed" counts only visitors who stayed, and its percentage is of them; background loads are
 // counted apart and left out
 export function funnel(list, pageLoads = null) {
-  const f = { visits: list.length, background: 0, stayed: 0, started: 0, edited: 0, full: 0, saved: 0, shared: 0, quotes: 0, sent: 0, engaged: 0, seconds: 0, failed: 0, failures: 0, pageLoads: pageLoads == null ? null : pageLoads.length, loadsWithout: 0 };
+  const f = { visits: list.length, background: 0, stayed: 0, started: 0, edited: 0, full: 0, saved: 0, shared: 0, links: 0, fromLinks: 0, quotes: 0, sent: 0, engaged: 0, seconds: 0, failed: 0, failures: 0, pageLoads: pageLoads == null ? null : pageLoads.length, loadsWithout: 0 };
   for (const r of list) {
     const d = did(r);
     f.failed += d.failed ? 1 : 0; f.failures += r.failures > 0 ? 1 : 0;
@@ -84,6 +95,7 @@ export function funnel(list, pageLoads = null) {
     f.stayed += 1;
     f.started += d.started ? 1 : 0; f.edited += d.edited ? 1 : 0; f.full += d.full > 0 ? 1 : 0; f.saved += saved(d) ? 1 : 0; f.shared += d.shared > 0 ? 1 : 0;
     f.quotes += d.quoteOpened ? 1 : 0; f.sent += d.quoteSent ? 1 : 0; f.engaged += engaged(r) ? 1 : 0; f.seconds += r.seconds || 0;
+    f.links += d.savedLink > 0 ? 1 : 0; f.fromLinks += d.fromLink ? 1 : 0;   // V6
   }
   if (pageLoads) { const seen = new Set(list.map((r) => r.page_load).filter(Boolean)); f.loadsWithout = pageLoads.filter((l) => !seen.has(l.id)).length; }
   return f;
@@ -109,18 +121,21 @@ function funnelHtml(f) {
   const step = (label, v, of, note = "") => `<div class="viewer-step"><div class="viewer-step-n">${v}</div><div class="viewer-step-l">${esc(label)}</div><div class="sub">${of == null ? "&nbsp;" : pct(v, of)}${note}</div></div>`;
   return `<div class="viewer-funnel">${f.pageLoads != null ? step("Page loads on waytugo.com", f.pageLoads, null) : ""}${step("Viewer visits", f.visits, null)}${step("Background loads", f.background, null)}`
     + `${step("Stayed 3 s or more", f.stayed, f.visits - f.background)}${step("Viewer started", f.started, f.stayed)}`
-    + `${step("Edited something", f.edited, f.stayed)}${step("Full screen", f.full, f.stayed)}${step("Saved or shared", f.saved, f.stayed)}${step("Quote form opened", f.quotes, f.stayed)}${step("Quote sent", f.sent, f.stayed)}</div>`
+    + `${step("Edited something", f.edited, f.stayed)}${step("Full screen", f.full, f.stayed)}${step("Saved or shared", f.saved, f.stayed)}${step("Saved a link", f.links, f.stayed)}${step("Quote form opened", f.quotes, f.stayed)}${step("Quote sent", f.sent, f.stayed)}</div>`
     + `<p class="hint"><strong>Stayed 3 s or more</strong> is of the visits that weren't background loads; the steps after it count only those visitors, and their percentages are of them (quick exits, often accidental taps on an ad, would hide the real figures). A <strong>background load</strong> is the page loaded off screen (the browser said it was hidden or being prepared ahead of a tap) and never seen: left out (counted from V5e). ${f.pageLoads ? `<strong>${f.loadsWithout}</strong> page load${f.loadsWithout === 1 ? "" : "s"} on waytugo.com had no viewer visit (the visitor left before the viewer started, or it didn't load). ` : ""}`
+    + `${f.fromLinks ? `<strong>${f.fromLinks}</strong> visit${f.fromLinks === 1 ? " was" : "s were"} opened from a saved link (counted in the steps like any other). ` : ""}`
     + `${f.failed ? `<strong>${f.failed}</strong> visit${f.failed === 1 ? "" : "s"} where the viewer failed to start in that browser. ` : ""}${f.failures ? `<strong>${f.failures}</strong> visit${f.failures === 1 ? "" : "s"} reported sends that didn't arrive (counted, then sent again). ` : ""}`
     + `Engaged: ${ENGAGED.seconds} seconds or more and ${ENGAGED.edits} or more edits (before V5: ${ENGAGED.changes} changes). Downloads and shares are interest, not leads. Location types are what visitors chose, not verified.</p>`;
 }
 
 /** V3: the visits as a CSV (for comparing with Google and Meta ads); no more than the console shows. V5: what each did */
-export function toCsv(list) {
+export function toCsv(list, { saved: sv = savedRows, contacts: ct = contactRows } = {}) {
+  const savedOf = (id) => sv.filter((x) => x.visit === id), contactsOf = (id) => ct.filter((x) => x.visit === id);
   const cell = (v) => { const t = String(v ?? ""); return /[",\n\r]/.test(t) || /^[=+\-@]/.test(t) ? `"${(/^[=+\-@]/.test(t) ? "'" : "") + t.replace(/"/g, '""')}"` : t; };
   const head = ["code", "started", "location_type", "display", "building_name", "tenants", "typed_in", "screen", "look", "logo", "photo", "extras", "seconds", "changes", "engaged", "quote",
     "page", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "menu_board", "items_typed_in",
-    "last_active", "device", "browser", "page_loads", "viewer_started", "start_ms", "edits", "full_previews", "downloads", "shares_started", "shares_completed", "emails_sent", "quote_opened", "quote_sent", "snapshots", "send_failures", "viewer_failed", "from_page_load", "seen", "background_load", "stayed_3s"];
+    "last_active", "device", "browser", "page_loads", "viewer_started", "start_ms", "edits", "full_previews", "downloads", "shares_started", "shares_completed", "emails_sent", "quote_opened", "quote_sent", "snapshots", "send_failures", "viewer_failed", "from_page_load", "seen", "background_load", "stayed_3s",
+    "links_saved", "saved_codes", "links_shared", "emails_requested", "opened_from_link", "contact_ok", "contact_email"];   // V6
   const lines = list.map((r) => {
     const c = normalizeConfig(r.config), s = r.source || {}, d = did(r), none = !r.config;
     return [r.id.slice(0, 8).toUpperCase(), r.started_at, none ? "" : c.type ? TYPES[c.type] : "Not specified", none ? "" : KINDS[c.kind], none ? "" : c.name, none ? "" : c.tenants, none ? "" : (c.rows || []).filter((x) => x.name || x.suite).length,
@@ -129,7 +144,8 @@ export function toCsv(list) {
       !none && c.kind === "menu" ? boardName(c.board) : "", !none && c.kind === "menu" ? (c.items || []).filter((x) => x.name || x.price).length : "",
       r.updated_at || "", r.device || "", r.browser || "", d.v5 ? d.loads : "", d.started ? "yes" : "no", r.init_ms ?? "", d.edits ?? "", d.full, d.downloaded, d.shareStarted, d.shared, d.emailed,
       d.quoteOpened ? "yes" : "no", d.quoteSent ? "yes" : "no", (r.snapshots || []).length, r.failures || 0, d.failed ? "yes" : "no", r.page_load ? "yes" : "",
-      d.v5 && (n(r, "viewer_seen") || n(r, "viewer_loaded_unseen")) ? (n(r, "viewer_seen") ? "yes" : "no") : "", d.background ? "yes" : "no", stayed(r) ? "yes" : "no"].map(cell).join(",");
+      d.v5 && (n(r, "viewer_seen") || n(r, "viewer_loaded_unseen")) ? (n(r, "viewer_seen") ? "yes" : "no") : "", d.background ? "yes" : "no", stayed(r) ? "yes" : "no",
+      d.savedLink, savedOf(r.id).map((x) => x.code).join(" "), d.linkShared, d.emailAsked, d.fromLink, contactsOf(r.id).length ? "yes" : "no", contactsOf(r.id).map((x) => x.email).join(" ")].map(cell).join(",");
   });
   return [head.join(","), ...lines].join("\r\n") + "\r\n";
 }
@@ -152,12 +168,20 @@ async function load() {
   } catch (e) { $("viewer-rows").innerHTML = `<tr><td colspan="13" class="error">Couldn't load the visits: ${esc(e.message)}</td></tr>`; return; }
   try { loads = await Auth.db(`viewer_page_loads?select=*${since ? `&at=gte.${since}` : ""}&order=at.desc&limit=5000`); }
   catch { loads = null; }   // (before 54-viewer-events.sql is run)
+  // V6: every saved link and contact still kept (12 months), whatever the period (without the pictures themselves)
+  try { savedRows = await Auth.db("viewer_saved?select=code,created_at,expires_at,visit,config,source,opens,last_opened,has_logo,has_photo&order=created_at.desc&limit=2000"); }
+  catch { savedRows = []; }
+  try { contactRows = await Auth.db("viewer_contacts?select=*&order=at.desc&limit=2000"); }
+  catch { contactRows = []; }
   render();
 }
 function badges(d, r) {
   return [d.full && `<span class="viewer-did">Full screen${d.full > 1 ? ` ×${d.full}` : ""}</span>`, d.downloaded && '<span class="viewer-did">Downloaded</span>',
     d.shared ? '<span class="viewer-did">Shared</span>' : d.shareStarted && '<span class="viewer-did">Share started</span>',
     d.emailed && `<span class="viewer-did">Emailed${d.emailed > 1 ? ` ×${d.emailed}` : ""}</span>`,
+    d.savedLink && `<span class="viewer-did">Saved a link${savedOf(r.id).length ? ` ${esc(savedOf(r.id).map((x) => x.code).join(", "))}` : ""}</span>`,
+    d.linkShared && '<span class="viewer-did">Link shared</span>', d.fromLink && `<span class="viewer-did">From link ${esc(d.fromLink)}</span>`,
+    contactsOf(r.id).length && '<span class="viewer-did lead">Contact OK</span>',
     d.failed && '<span class="viewer-did bad">Viewer failed</span>', d.background && '<span class="viewer-did">Background load</span>',
     d.v5 && !d.background && !stayed(r) && '<span class="viewer-did">Left under 3 s</span>'].filter(Boolean).join(" ");
 }
@@ -185,13 +209,51 @@ function render() {
       <td>${r.quote ? `<span class="viewer-quote ${esc(r.quote)}">${r.quote === "sent" ? "Sent" : "Started"}</span>` : ""}</td>
       <td class="actions">${none ? "" : '<button type="button" class="ghost" data-view>View</button> '}<button type="button" class="ghost danger" data-remove>Remove</button></td></tr>`;
   }).join("") : `<tr><td colspan="13" class="muted">${rows.length ? "No visits built anything in this period: tick Show page loads too to see the rest." : "No visits yet in this period."}</td></tr>`;
+  renderSaved();
 }
+// V6: the saved links and the visitors who asked to be contacted (all still kept, whatever the period)
+function renderSaved() {
+  $("vsaved-rows").innerHTML = savedRows.length ? savedRows.map((x) => {
+    const c = normalizeConfig(x.config);
+    return `<tr data-code="${esc(x.code)}"><td>${esc(when(x.created_at))}<div class="sub">visit ${esc(String(x.visit).slice(0, 8).toUpperCase())}</div></td>
+      <td><a href="https://waytugo.com/v/${esc(x.code)}" target="_blank" rel="noopener">${esc(x.code)}</a></td>
+      <td>${c.name ? esc(c.name) : '<span class="muted">(no name)</span>'}<div class="sub">${esc(KINDS[c.kind])} · ${c.shape === "portrait" ? "Portrait" : "Landscape"}</div></td>
+      <td>${[x.has_logo && "Logo", x.has_photo && "Photo"].filter(Boolean).join(", ") || '<span class="muted">—</span>'}</td>
+      <td>${esc(from(x.source)) || '<span class="muted">—</span>'}</td>
+      <td>${x.opens}${x.last_opened ? `<div class="sub">last ${esc(when(x.last_opened))}</div>` : ""}</td><td>${esc(day(x.expires_at))}</td>
+      <td class="actions"><button type="button" class="ghost" data-view-saved>View</button> <button type="button" class="ghost danger" data-del-saved>Delete</button></td></tr>`;
+  }).join("") : '<tr><td colspan="8" class="muted">No saved links yet.</td></tr>';
+  $("vcontact-rows").innerHTML = contactRows.length ? contactRows.map((x) => `<tr data-contact="${esc(x.id)}"><td>${esc(when(x.at))}</td>
+      <td><a href="mailto:${esc(x.email)}">${esc(x.email)}</a><div class="sub" title="The words they agreed to">${esc(x.wording)}</div></td>
+      <td>${esc(String(x.visit).slice(0, 8).toUpperCase())}</td><td>${x.code ? `<a href="https://waytugo.com/v/${esc(x.code)}" target="_blank" rel="noopener">${esc(x.code)}</a>` : '<span class="muted">—</span>'}</td>
+      <td>${esc(day(x.expires_at))}</td><td class="actions"><button type="button" class="ghost danger" data-del-contact>Delete</button></td></tr>`).join("")
+    : '<tr><td colspan="6" class="muted">Nobody yet.</td></tr>';
+}
+$("vsaved-rows").addEventListener("click", async (e) => {
+  const tr = e.target.closest("tr[data-code]"); if (!tr) return;
+  const x = savedRows.find((y) => y.code === tr.dataset.code); if (!x) return;
+  if (e.target.closest("[data-view-saved]")) view({ id: x.visit, started_at: x.created_at, snapshots: [] }, x.config, `saved link ${x.code}`);
+  if (e.target.closest("[data-del-saved]")) {
+    if (!confirm(`Delete the saved link ${x.code}? Anyone who opens it will see the sample instead. Its logo and photo are deleted with it.`)) return;
+    try { await Auth.db(`viewer_saved?code=eq.${x.code}`, { method: "DELETE" }); savedRows = savedRows.filter((y) => y !== x); render(); }
+    catch (err) { alert(`Not deleted: ${err.message}`); }
+  }
+});
+$("vcontact-rows").addEventListener("click", async (e) => {
+  const tr = e.target.closest("tr[data-contact]"); if (!tr || !e.target.closest("[data-del-contact]")) return;
+  const x = contactRows.find((y) => String(y.id) === tr.dataset.contact); if (!x) return;
+  if (!confirm(`Delete ${x.email}? We'd no longer have their permission on file.`)) return;
+  try { await Auth.db(`viewer_contacts?id=eq.${x.id}`, { method: "DELETE" }); contactRows = contactRows.filter((y) => y !== x); render(); }
+  catch (err) { alert(`Not deleted: ${err.message}`); }
+});
 
 // View: the visitor's preview, redrawn; V5: or as it was each time they opened the full-screen view
 function view(r, cfg = r.config, label = "") {
   const c = normalizeConfig(cfg), land = c.shape === "landscape", W = land ? 1920 : 1080, H = land ? 1080 : 1920;
   $("viewer-dlg-title").textContent = c.name || "(no name)";
-  $("viewer-dlg-line").textContent = `${summary(c, { boardName: c.kind === "menu" ? boardName(c.board) : "" })} · code ${r.id.slice(0, 8).toUpperCase()} · ${when(r.started_at)}${label ? ` · ${label}` : ""}`;
+  const extra = [savedOf(r.id).length && `saved links ${savedOf(r.id).map((x) => x.code).join(", ")}`, r.source?.saved && `opened from link ${r.source.saved}`,
+    contactsOf(r.id).length && `contact OK: ${contactsOf(r.id).map((x) => x.email).join(", ")}`].filter(Boolean);   // V6
+  $("viewer-dlg-line").textContent = `${summary(c, { boardName: c.kind === "menu" ? boardName(c.board) : "" })} · code ${r.id.slice(0, 8).toUpperCase()} · ${when(r.started_at)}${label ? ` · ${label}` : ""}${extra.length ? ` · ${extra.join(" · ")}` : ""}`;
   const snaps = r.snapshots || [];
   $("viewer-dlg-snaps").innerHTML = snaps.length ? `<span class="sub">Full screen opened:</span> <button type="button" class="ghost${label ? "" : " on"}" data-snap="-1">Last choices</button> `
     + snaps.map((s, i) => `<button type="button" class="ghost${label === `full screen at ${when(s.at)}` ? " on" : ""}" data-snap="${i}">${esc(when(s.at))}</button>`).join(" ") : "";
@@ -219,10 +281,13 @@ $("viewer-rows").addEventListener("click", async (e) => {
   const r = rows.find((x) => x.id === tr.dataset.id); if (!r) return;
   if (e.target.closest("[data-view]")) view(r);
   if (e.target.closest("[data-remove]")) {
-    if (!confirm(`Remove this visit (${r.id.slice(0, 8).toUpperCase()})? Use this for your own test visits.`)) return;
+    if (!confirm(`Remove this visit (${r.id.slice(0, 8).toUpperCase()})? Use this for your own test visits. Its saved links and contact permission go with it.`)) return;
     try {
       await Auth.db(`viewer_visits?id=eq.${r.id}`, { method: "DELETE" });
       if (r.page_load && loads) { await Auth.db(`viewer_page_loads?id=eq.${r.page_load}`, { method: "DELETE" }).catch(() => {}); loads = loads.filter((l) => l.id !== r.page_load); }   // V5: its page load with it
+      // V6: its saved links and contact permission with it
+      if (savedOf(r.id).length) { await Auth.db(`viewer_saved?visit=eq.${r.id}`, { method: "DELETE" }).catch(() => {}); savedRows = savedRows.filter((x) => x.visit !== r.id); }
+      if (contactsOf(r.id).length) { await Auth.db(`viewer_contacts?visit=eq.${r.id}`, { method: "DELETE" }).catch(() => {}); contactRows = contactRows.filter((x) => x.visit !== r.id); }
       rows = rows.filter((x) => x.id !== r.id); render();
     }
     catch (err) { alert(`Not removed: ${err.message}`); }

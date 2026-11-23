@@ -8,11 +8,16 @@
 //        fingerprint, for "once an hour to the same address", for two days). "website" is a trap for robots: a person
 //        never fills it in. Limits (viewer_email_claim): a visit kept in the last day, 3 a visit, 1 an hour to the
 //        same address, the daily limit. Never added to a list, never a sales follow-up (Scot's brief).
+// V6 (DP-15, 2026-11-23): also {saved, contact}. saved: the code of the link the viewer saved for this design (the
+//        email carries it: waytugo.com/v/CODE, kept 12 months). contact: the visitor ticked "WayTuGo (1Point USA) may
+//        contact me about this directory" (unticked by default): only then, once the email has gone, their address is
+//        kept with those words, the visit and the code (viewer_contact_add, 57-viewer-saved.sql; 12 months).
 import { createHash } from "node:crypto";
 import { db, rpc } from "../lib/sb.mjs";
 import { sendMail } from "../lib/smtp.mjs";
 import { mailConfig } from "./alerts.mjs";
 import { isRobot } from "../lib/viewer-device.mjs";
+import { CONTACT_WORDING, savedCode, savedLink } from "../../public/viewer-sample.mjs";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const EMAIL_RE = /^[^@\s<>"(),;:\\[\]]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
@@ -37,28 +42,31 @@ export function senderOf(settings, cfg) {
 }
 
 /** The email: the picture attached, the code, the viewer's address, and why they got it */
-export function message({ code, name, kind }) {
+export function message({ code, name, kind, saved = "", contact = false }) {
   const what = kind === "menu" ? "menu board" : "directory";
   const subject = `Your WayTuGo ${what} preview${name ? `: ${name}` : ""}`;
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#1b2a2b">
 <p>Here's the ${what} preview you made at waytugo.com${name ? ` for <strong>${esc(name)}</strong>` : ""}. The picture is attached.</p>
 <p>It's a concept preview with sample content, not a photo of an installed display.</p>
+${saved ? `<p><a href="${savedLink(saved)}"><strong>Open your design again</strong></a> (${esc(savedLink(saved).replace(/^https:\/\//, ""))}): change it, share it with a colleague, or request a quote. The link works for 12 months.</p>` : ""}
 ${code ? `<p>Your configuration code is <strong>${esc(code)}</strong>. Mention it if you'd like a quote, and we'll know exactly what you built.</p>` : ""}
 <p><a href="${VIEWER_PAGE}?utm_source=viewer_email&amp;utm_medium=email">Build another preview or request a quote</a></p>
-<p style="color:#6b7a7b;font-size:13px">You're receiving this because you asked for a copy at waytugo.com. We haven't added your address to any list.<br>WayTuGo, produced by 1PointUSA</p></div>`;
+<p style="color:#6b7a7b;font-size:13px">${contact ? "You're receiving this because you asked for a copy at waytugo.com, and you said WayTuGo (1Point USA) may contact you about this directory. To withdraw that, just reply and tell us." : "You're receiving this because you asked for a copy at waytugo.com. We haven't added your address to any list."}<br>WayTuGo, produced by 1PointUSA</p></div>`;
   const text = `Here's the ${what} preview you made at waytugo.com${name ? ` for ${name}` : ""}. The picture is attached.\n\nIt's a concept preview with sample content, not a photo of an installed display.\n\n`
+    + `${saved ? `Open your design again (change it, share it, or request a quote; works for 12 months): ${savedLink(saved)}\n\n` : ""}`
     + `${code ? `Your configuration code is ${code}. Mention it if you'd like a quote.\n\n` : ""}Build another preview or request a quote: ${VIEWER_PAGE}?utm_source=viewer_email&utm_medium=email\n\n`
-    + "You're receiving this because you asked for a copy at waytugo.com. We haven't added your address to any list.\nWayTuGo, produced by 1PointUSA\n";
+    + (contact ? "You're receiving this because you asked for a copy at waytugo.com, and you said WayTuGo (1Point USA) may contact you about this directory. To withdraw that, just reply and tell us." : "You're receiving this because you asked for a copy at waytugo.com. We haven't added your address to any list.")
+    + "\nWayTuGo, produced by 1PointUSA\n";
   return { subject, html, text };
 }
 
 /** Sends through the configured mail server (or Resend), with the picture attached; throws with the reason */
-export async function sendCopy({ to, image, imageType, fileName, code, name, kind, settings, tlsOptions }) {
+export async function sendCopy({ to, image, imageType, fileName, code, name, kind, settings, tlsOptions, saved = "", contact = false }) {
   const cfg = await mailConfig({ withPassword: true });
   if (!cfg.source) throw new Error("No mail server is set up yet: add one under Pi setup → Alert emails.");
   const { from } = senderOf(settings, cfg);
   if (!from) throw new Error("No from address: set one in the console (Viewer → Viewer emails, or Pi setup → Alert emails).");
-  const { subject, html, text } = message({ code, name, kind });
+  const { subject, html, text } = message({ code, name, kind, saved, contact });
   const replyTo = settings.reply_to || undefined;
   if (cfg.source === "console" || cfg.source === "netlify") {
     return sendMail({ host: cfg.host, port: cfg.port, secure: cfg.secure, user: cfg.user, pass: cfg.pass, from, to: [to], replyTo, subject, html, text,
@@ -110,14 +118,20 @@ export default async (req, context, { tlsOptions } = {}) => {
   const name = String(b.name || "").replace(/[\u0000-\u001f\u007f<>]/g, "").trim().slice(0, 80);
   const code = /^[0-9A-F]{8}$/.test(String(b.code || "")) ? b.code : String(b.visit).slice(0, 8).toUpperCase();
   const fileName = String(b.fileName || "").match(/^waytugo-[a-z0-9-]{1,60}\.(png|jpg)$/) ? b.fileName : `waytugo-preview.${m[1] === "png" ? "png" : "jpg"}`;
+  const saved = savedCode(b.saved), contact = b.contact === true;
   try {
-    await sendCopy({ to: email, image, imageType: `image/${m[1]}`, fileName, code, name, kind, settings, tlsOptions });
-    return say(200, { ok: true });
+    await sendCopy({ to: email, image, imageType: `image/${m[1]}`, fileName, code, name, kind, settings, tlsOptions, saved, contact });
   } catch (e) {
     console.log("viewer email failed:", e.message);
     await rpc("viewer_email_release", { p_visit: b.visit, p_hash: fingerprint(email) }).catch(() => {});   // so they can try again
     return say(503, { error: "Couldn't send just now. Please try again in a minute, or use Download Image." });
   }
+  // V6: their permission to be contacted, kept only once the email has gone (the email itself is sent either way)
+  if (contact) {
+    try { await rpc("viewer_contact_add", { p_visit: b.visit, p_email: email, p_wording: CONTACT_WORDING, p_code: saved || null }); }
+    catch (e) { console.log("viewer contact not kept:", e.message); }
+  }
+  return say(200, { ok: true });
 };
 
 export const config = { path: "/api/viewer-email" };

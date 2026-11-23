@@ -3868,7 +3868,7 @@ test("V5: the viewer's visits from the page's load: events counted (only the vie
   // the events' rules
   assert.equal(V.eventsProblem({ viewer_page_loaded: 1, full_preview_opened: 3 }), ""); assert.equal(V.eventsProblem(null), "");
   for (const bad of [[], "x", { clicked_ad: 1 }, { full_preview_opened: -1 }, { full_preview_opened: 1.5 }, { full_preview_opened: 10001 }, { full_preview_opened: "1" }]) assert.ok(V.eventsProblem(bad), JSON.stringify(bad));
-  assert.deepEqual(V.VISIT_EVENTS, ["viewer_page_loaded", "viewer_loaded_unseen", "viewer_seen", "viewer_initialized", "configuration_edited", "full_preview_opened", "full_preview_closed", "directory_image_downloaded", "directory_share_initiated", "directory_share_completed", "directory_email_sent", "quote_form_opened", "quote_submitted", "viewer_error"]);
+  assert.deepEqual(V.VISIT_EVENTS, ["viewer_page_loaded", "viewer_loaded_unseen", "viewer_seen", "viewer_initialized", "configuration_edited", "full_preview_opened", "full_preview_closed", "directory_image_downloaded", "directory_share_initiated", "directory_share_completed", "directory_email_requested", "directory_email_sent", "configuration_saved", "saved_link_opened", "saved_link_shared", "quote_form_opened", "quote_submitted", "viewer_error"]);   // (V6: four more)
   // the device and browser, as categories
   const IPHONE_FB = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/470.0.0.40.97;FBBV/123]";
   const ANDROID_IG = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Mobile Safari/537.36 Instagram 350.0.0.0.0 Android";
@@ -3921,7 +3921,7 @@ test("V5: the viewer's visits from the page's load: events counted (only the vie
   assert.ok(snap.includes("Preview created with WayTuGo · waytugo.com") && snap.includes("CONCEPT PREVIEW") && !/fetch\([^)]*api\//.test(snap), "the picture is framed and made here, nothing sent");
   // the database's rules say the same
   const sql = readFileSync(new URL("../supabase/54-viewer-events.sql", import.meta.url), "utf8");
-  for (const w of [...V.VISIT_EVENTS.filter((e) => !["directory_email_sent", "viewer_loaded_unseen", "viewer_seen"].includes(e)).map((e) => `'${e}'`), "alter column config drop not null", "check (device in ('phone', 'tablet', 'desktop'))", "check (browser in ('facebook', 'instagram', 'other'))",
+  for (const w of [...V.VISIT_EVENTS.filter((e) => !["directory_email_sent", "viewer_loaded_unseen", "viewer_seen", "directory_email_requested", "configuration_saved", "saved_link_opened", "saved_link_shared"].includes(e)).map((e) => `'${e}'`), "alter column config drop not null", "check (device in ('phone', 'tablet', 'desktop'))", "check (browser in ('facebook', 'instagram', 'other'))",
     "while jsonb_array_length(v_snaps) > 5", "drop function if exists public.viewer_record(uuid, jsonb, integer, integer, text, jsonb);", "grant execute on function public.viewer_page_record(uuid, jsonb, text, text) to service_role", "interval '400 days'", ">= 120", ">= 5000"]) assert.ok(sql.includes(w), w);
   const chk = readFileSync(new URL("../supabase/check-viewer-events.sql", import.meta.url), "utf8");
   assert.ok(chk.includes("ALL 8 CHECKS PASSED") && chk.includes("p_id => v_old, p_config =>"), "the check: and the code before V5 still works");
@@ -4060,6 +4060,112 @@ test("V5f: the viewer opens on a complete board: portrait, Stonepoint Office Par
   assert.ok(existsSync(new URL("../public/viewer-pics/stonepoint-logo.png", import.meta.url)));
 });
 
+test("V6: saved links and permission to contact: a design saved for 12 months with the visitor's own logo and photo (only when the design uses them), its code without look-alikes, the same design saved again gets its code back, opened by its code (any case) and counted, expired or unknown codes missing, robots and bad input refused, the limits; a visit opened from a link keeps its code; Email Me a Copy carries the link, and keeps the address only when the unticked box was ticked, after the email has gone; the console's Saved links, contacts and CSV; the site's rules (= 57-viewer-saved.sql)", async () => {
+  const savedFn = (await import("../netlify/functions/viewer-saved.mjs")).default, send = (await import("../netlify/functions/viewer-email.mjs")).default;
+  const { cleanSource } = await import("../netlify/functions/viewer.mjs");
+  const V = await import("../public/viewer-sample.mjs");
+  const PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEUlEQVR4nGPgU1DkU1BkgFAACGYBPZUHEw8AAAAASUVORK5CYII=";
+  const JPG = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==";
+  const visit = crypto.randomUUID(), old = crypto.randomUUID();
+  const day = 864e5, mk = (id, at) => ({ id, started_at: at, updated_at: at, config: V.normalizeConfig({ v: 2 }), seconds: 0, changes: 0, quote: null, source: {}, events: {}, snapshots: [], failures: 0 });
+  fake.T.viewer_visits.push(mk(visit, new Date().toISOString()), mk(old, new Date(Date.now() - 2 * day).toISOString()));
+  const post = (b, ua = "Mozilla/5.0 (iPhone)") => savedFn(new Request("https://x/api/viewer-saved", { method: "POST", body: JSON.stringify(b), headers: { "user-agent": ua } }));
+  const get = (code, ua = "Mozilla/5.0 (iPhone)") => savedFn(new Request(`https://x/api/viewer-saved?code=${encodeURIComponent(code)}`, { headers: { "user-agent": ua } }));
+  const c = V.normalizeConfig({ v: 2, kind: "directory", name: "Acme Tower", tenants: 8, shape: "portrait", logo: "own", photo: "own", rows: [{ name: "Acme Law", suite: "200" }] });
+  // saved: a code without look-alikes, the link, the pictures and the campaign with it (a "saved" in the source dropped)
+  let r = await post({ visit, config: c, logo: PNG, photo: JPG, source: { utm_source: "meta", utm_campaign: "dir_demo", saved: "ZZZZZZZZ" } });
+  assert.equal(r.status, 200, await r.clone().text());
+  const d = await r.json();
+  assert.match(d.code, V.SAVED_RE); assert.ok(!/[01OIL]/.test(d.code)); assert.equal(d.url, `https://waytugo.com/v/${d.code}`);
+  const row = fake.T.viewer_saved.find((x) => x.code === d.code);
+  assert.ok(row.logo === PNG && row.photo === JPG && row.visit === visit && JSON.stringify(row.source) === '{"utm_source":"meta","utm_campaign":"dir_demo"}');
+  assert.ok(Date.parse(row.expires_at) - Date.now() > 364 * day && Date.parse(row.expires_at) - Date.now() < 366 * day, "12 months");
+  // the same design again: the same code; a changed one: a new code
+  assert.equal((await (await post({ visit, config: c, logo: PNG, photo: JPG })).json()).code, d.code);
+  const d2 = await (await post({ visit, config: { ...c, name: "Acme Tower B" }, logo: PNG, photo: JPG })).json();
+  assert.ok(d2.code && d2.code !== d.code);
+  // a picture kept only when the design uses it; a picture that isn't one dropped
+  const d3 = await (await post({ visit, config: { ...c, logo: "sample", photo: "off" }, logo: PNG, photo: "data:image/svg+xml;base64,PHN2Zz4=" })).json();
+  const row3 = fake.T.viewer_saved.find((x) => x.code === d3.code);
+  assert.ok(row3.logo === null && row3.photo === null, "no pictures the design doesn't use");
+  // opened by its code, in any case or with a dash; counted
+  for (const code of [d.code, d.code.toLowerCase(), `${d.code.slice(0, 4)}-${d.code.slice(4)}`]) {
+    r = await get(code); assert.equal(r.status, 200, code);
+    const o = await r.json(); assert.ok(o.config.name === "Acme Tower" && o.logo === PNG && o.photo === JPG && o.config.rows[0].name === "Acme Law");
+  }
+  assert.equal(row.opens, 3);
+  // missing: unknown, look-alike letters, expired; robots get nothing
+  assert.equal((await get("ABCDEFGH")).status, 404); assert.equal((await get("0O1IL0O1")).status, 404); assert.equal((await get("")).status, 404);
+  assert.equal((await get(d.code, "Mozilla/5.0 (compatible; Googlebot/2.1)")).status, 404);
+  row3.expires_at = new Date(Date.now() - 1000).toISOString();
+  assert.equal((await get(d3.code)).status, 404, "expired");
+  // refused: a visit not kept in the last day; choices the viewer can't make; robots; too large
+  assert.equal((await post({ visit: old, config: c })).status, 400);
+  assert.equal((await post({ visit: crypto.randomUUID(), config: c })).status, 400);
+  assert.equal((await post({ visit, config: { ...c, kind: "billboard" } })).status, 400);
+  assert.equal((await post({ visit, config: c })).status, 200);
+  assert.equal((await post({ visit, config: c }, "facebookexternalhit/1.1")).status, 404);
+  assert.equal((await post({ visit, config: c, logo: "data:image/png;base64," + "A".repeat(4_300_000) })).status, 413);
+  // 10 a visit
+  for (let i = 0; i < 10; i++) await post({ visit, config: { ...c, tenants: 4 + i } });
+  const lim = await post({ visit, config: { ...c, tenants: 20 } });
+  assert.equal(lim.status, 429); assert.match((await lim.json()).error, /most links/);
+  // a visit opened from a link keeps its code (only a real one) in its source
+  assert.deepEqual(cleanSource({ utm_source: "saved_link", saved: "K7M2QX9P" }), { utm_source: "saved_link", saved: "K7M2QX9P" });
+  assert.deepEqual(cleanSource({ saved: "k7m2qx9p" }), {}); assert.deepEqual(cleanSource({ saved: "<script>" }), {});
+  assert.equal(V.savedCode(" k7m2-qx9p "), "K7M2QX9P"); assert.equal(V.savedCode("K7M2QX90"), "");
+  // Email Me a Copy: the link in the email; the address kept only with the box ticked, after the email has gone
+  const srv = await fakeSmtp({ starttls: true, password: "gmail-app-pass" });
+  const env = { ...process.env };
+  Object.assign(process.env, { SMTP_HOST: "localhost", SMTP_PORT: String(srv.port), SMTP_USER: "scotmuncher@gmail.com", SMTP_PASS: "gmail-app-pass", ALERT_EMAIL_FROM: "Lobby Directory <scotmuncher@gmail.com>" });
+  fake.T.viewer_email_settings.length = 0; fake.T.viewer_email_settings.push({ id: true, enabled: true, from_name: "WayTuGo", from_address: null, reply_to: null, daily_limit: 50 });
+  fake.T.viewer_email_sends.length = 0;
+  const mail = (b) => send(new Request("https://x/api/viewer-email", { method: "POST", body: JSON.stringify(b), headers: { "user-agent": "Mozilla/5.0 (iPhone)" } }), {}, { tlsOptions: { ca: CERT } });
+  const textOf = (m) => m.data.split(/\n--/).filter((x) => /Content-Type: text\/plain/.test(x)).map((x) => Buffer.from(x.split("\n\n").slice(1).join("").replace(/\s/g, ""), "base64").toString()).join("");
+  try {
+    r = await mail({ visit, email: "pat@example.com", image: PNG, kind: "directory", name: "Acme Tower", saved: d.code, contact: false });
+    assert.equal(r.status, 200, await r.clone().text());
+    let t = textOf(srv.got.messages.at(-1));
+    assert.ok(t.includes(`https://waytugo.com/v/${d.code}`) && t.includes("12 months") && t.includes("any list"), t);
+    assert.equal(fake.T.viewer_contacts.length, 0, "unticked: nothing kept");
+    r = await mail({ visit, email: "sam@example.com", image: PNG, kind: "directory", saved: d.code, contact: true });
+    assert.equal(r.status, 200);
+    t = textOf(srv.got.messages.at(-1));
+    assert.ok(t.includes("may contact you about this directory") && t.includes("reply"), "the email says so");
+    assert.equal(fake.T.viewer_contacts.length, 1);
+    const k = fake.T.viewer_contacts[0];
+    assert.ok(k.email === "sam@example.com" && k.visit === visit && k.code === d.code && k.wording === V.CONTACT_WORDING && Date.parse(k.expires_at) - Date.now() > 364 * day);
+    // a "contact" that isn't exactly true isn't permission; a failed send keeps nothing
+    await mail({ visit, email: "lee@example.com", image: PNG, contact: "yes" });
+    assert.equal(fake.T.viewer_contacts.length, 1);
+    fake.T.viewer_email_sends.length = 0; process.env.SMTP_PASS = "wrong";
+    assert.equal((await mail({ visit, email: "kim@example.com", image: PNG, contact: true })).status, 503);
+    assert.equal(fake.T.viewer_contacts.length, 1, "not kept when the email didn't go");
+  } finally {
+    for (const k of Object.keys(process.env)) if (!(k in env)) delete process.env[k];
+    Object.assign(process.env, env); srv.close?.();
+    fake.T.viewer_email_settings.length = 0; fake.T.viewer_email_sends.length = 0;
+  }
+  // the pages: the link box, the unticked box, the note; the events; no address or name in what the page is told
+  const html = readFileSync(new URL("../public/viewer.html", import.meta.url), "utf8"), js = readFileSync(new URL("../public/viewer.js", import.meta.url), "utf8");
+  assert.ok(html.includes('id="link-make"') && html.includes('id="link-copy"') && html.includes('id="saved-note"'));
+  assert.ok(/<input type="checkbox" id="mail-contact">/.test(html) && !/id="mail-contact"[^>]*checked/.test(html) && html.includes(V.CONTACT_WORDING), "unticked, with the same words");
+  assert.ok(html.includes("src.saved = sv"), "the page's first script keeps the link's code");
+  for (const e of ["configuration_saved", "saved_link_opened", "saved_link_shared", "directory_email_requested"]) assert.ok(js.includes(`ev("${e}")`), e);
+  assert.ok(!/tell\(\{[^}]*(email|name: c\.name)/.test(js), "the page is never told an address or a name");
+  assert.ok(js.includes("· Saved: ${savedLink(L.code)"), "the quote's summary ends with the link");
+  // the console: the funnel step, the lists, the CSV
+  const con = readFileSync(new URL("../public/console-viewer.js", import.meta.url), "utf8"), chtml = readFileSync(new URL("../public/console.html", import.meta.url), "utf8");
+  assert.ok(con.includes('step("Saved a link"') && chtml.includes('id="vsaved-rows"') && chtml.includes('id="vcontact-rows"'));
+  for (const w of ["links_saved", "saved_codes", "links_shared", "emails_requested", "opened_from_link", "contact_ok", "contact_email"]) assert.ok(con.includes(`"${w}"`), w);
+  // the database's rules say the same
+  const sql = readFileSync(new URL("../supabase/57-viewer-saved.sql", import.meta.url), "utf8");
+  for (const e of V.VISIT_EVENTS) assert.ok(sql.includes(`'${e}'`), e);
+  for (const w of ["interval '12 months'", "'^[2-9ABCDEFGHJKMNPQRSTUVWXYZ]{8}$'", ">= 10 then return jsonb_build_object('error', 'visit-limit')", ">= 500", "gen_random_uuid()",
+    "grant execute on function public.viewer_save(uuid, jsonb, text, text, jsonb) to service_role", "revoke all on public.viewer_contacts from anon", "create policy viewer_contacts_read on public.viewer_contacts for select to authenticated using (public.is_platform_admin())"]) assert.ok(sql.includes(w), w);
+  assert.ok(!sql.includes("random() *"), "codes from a cryptographic source");
+});
+
 test("V5e: background loads and quick exits: the page's first script counts a load off screen (hidden or prerendered) and when it's seen; the console leaves background loads out and counts the steps among visitors who stayed 3 seconds or more", async () => {
   const html = readFileSync(new URL("../public/viewer.html", import.meta.url), "utf8"), con = readFileSync(new URL("../public/console-viewer.js", import.meta.url), "utf8");
   assert.ok(html.includes('document.visibilityState === "visible" && !document.prerendering') && html.includes("s.ev.viewer_loaded_unseen = (s.ev.viewer_loaded_unseen || 0) + 1") && html.includes('document.addEventListener("prerenderingchange", seenNow)'));
@@ -4068,7 +4174,8 @@ test("V5e: background loads and quick exits: the page's first script counts a lo
   const V = await import("../public/viewer-sample.mjs");
   assert.equal(V.eventsProblem({ viewer_loaded_unseen: 2, viewer_seen: 1 }), "");
   const sql = readFileSync(new URL("../supabase/56-viewer-seen.sql", import.meta.url), "utf8");
-  for (const e of V.VISIT_EVENTS) assert.ok(sql.includes(`'${e}'`), e);
+  // (V6: 57-viewer-saved.sql has the newer list)
+  for (const e of V.VISIT_EVENTS.filter((x) => !["directory_email_requested", "configuration_saved", "saved_link_opened", "saved_link_shared"].includes(x))) assert.ok(sql.includes(`'${e}'`), e);
 });
 
 let passed = 0;

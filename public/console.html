@@ -278,9 +278,26 @@
         <tbody id="viewer-rows"></tbody>
       </table>
     </div>
+    <!-- V6 (DP-15): saved links (57-viewer-saved.sql), and who asked to be contacted -->
+    <h2 class="section-title" id="vsaved-title">Saved links</h2>
+    <p class="sub">Designs visitors saved with <strong>Get a link to this design</strong> or <strong>Email me a copy</strong>: <code>waytugo.com/v/CODE</code>, kept 12 months from the save with the visitor's own logo and photo, then deleted. <strong>Opens</strong> counts every time the link was opened; the visits it opened show <em>From link</em> in the list above.</p>
+    <div class="table-wrap">
+      <table class="grid compact">
+        <thead><tr><th>Saved</th><th>Link</th><th>Design</th><th>Own pictures</th><th>Source</th><th>Opens</th><th>Expires</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody id="vsaved-rows"></tbody>
+      </table>
+    </div>
+    <h2 class="section-title" id="vcontact-title">Asked to be contacted</h2>
+    <p class="sub">Visitors who ticked <strong>WayTuGo (1Point USA) may contact me about this directory</strong> when emailing themselves a copy: their address, kept 12 months with the words they agreed to (then deleted). Delete one when they ask, or once they're a customer elsewhere.</p>
+    <div class="table-wrap">
+      <table class="grid compact">
+        <thead><tr><th>When</th><th>Email</th><th>Visit</th><th>Their link</th><th>Kept until</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody id="vcontact-rows"></tbody>
+      </table>
+    </div>
     <!-- V5b (DP-15): Email Me a Copy's settings (55-viewer-email.sql); kept in the database, nothing to edit in Netlify -->
     <h2 class="section-title" id="vmail-title">Viewer emails</h2>
-    <p class="sub">The viewer's <strong>Email me a copy</strong> (in Save / Share): the visitor's picture, emailed to them once through the alert emails' mail server (<span id="vmail-server">…</span>). Neither the picture nor the address is kept.</p>
+    <p class="sub">The viewer's <strong>Email me a copy</strong> (in Save / Share): the visitor's picture, emailed to them once through the alert emails' mail server (<span id="vmail-server">…</span>), with a link to their design. Neither the picture nor the address is kept, unless they tick the box to be contacted (above).</p>
     <form id="vmail-form" class="vmail-form">
       <label class="vmail-on"><input type="checkbox" id="vmail-on"> Offer Email me a copy to visitors</label>
       <div class="vmail-grid">

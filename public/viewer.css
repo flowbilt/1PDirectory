@@ -211,3 +211,14 @@ html.vw-touch .vw-screen-full .vw-pv-tap, html.vw-touch .vw-screen.pv-wait .vw-p
 /* V5f (DP-15): Tap for full screen sits small along the bottom edge, on one line, so a portrait board shows whole */
 html.vw-phone .vw-pv-tap, html.vw-touch .vw-pv-tap { padding: 0 0 2px; }
 html.vw-phone .vw-pv-tap span, html.vw-touch .vw-pv-tap span { padding: 1px 8px; font-size: 10px; line-height: 1.5; white-space: nowrap; background: rgba(0,0,0,.6); }
+
+/* V6 (DP-15): saved links: the link box in Save / Share, the contact box under the email, the note on an opened link */
+.vw-linkbox { margin: 4px 0 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.vw-link-make, .vw-link-share { width: 100%; }
+.vw-linkbox .vw-mail-row { margin-top: 8px; }
+.vw-link-share { margin-top: 8px; }
+.vw-consent { display: flex !important; gap: 10px; align-items: flex-start; font-weight: 400 !important; margin: 10px 0 0; font-size: 14px; line-height: 1.4; cursor: pointer; }
+.vw-consent input { width: 20px; height: 20px; margin: 1px 0 0; flex: none; accent-color: var(--orange); }
+.vw-saved-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255,122,26,.12); border: 1px solid rgba(255,122,26,.45); font-size: 14px; line-height: 1.45; }
+.vw-saved-note.bad { background: rgba(255,179,138,.08); border-color: var(--line); color: var(--muted); }
+#link-url { font-size: 14px; letter-spacing: -.01em; }

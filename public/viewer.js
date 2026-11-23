@@ -20,7 +20,14 @@
 //        quote_form_opened, quote_submitted
 //   { source: "waytugo-viewer", type: "full", open }           please make the frame fill the window (or put it back)
 //   and from it: { source: "waytugo-site", type: "full-ready" } done (the frame fills the window)
-import { normalizeConfig, sampleDirectory, sampleRows, summary, typeSamples, menuDraft, menuRows, imageName, KINDS, LIMITS, SLIDER_MAX, MENU_LOOKS } from "/viewer-sample.mjs";
+// V6 (DP-15, the Directory Builder hand-off of 2026-11-23): saved links. Save / Share's "Get a link to this design" saves
+// the choices, with the visitor's own logo and photo (Scot: saved with the design), for 12 months (/api/viewer-saved,
+// 57-viewer-saved.sql) and gives waytugo.com/v/CODE (Copy, Share the link…); the page opened from it (?saved=CODE)
+// draws the same design, which can be changed from there (the link stays as it was unless it's saved again). Email Me
+// a Copy saves a link too and puts it in the email, and has an unticked box: "WayTuGo (1Point USA) may contact me about
+// this directory" (only then is the address kept). Request a Quote's summary ends with the link when the design shown
+// is the one saved. More events: configuration_saved, saved_link_opened, saved_link_shared, directory_email_requested.
+import { normalizeConfig, sampleDirectory, sampleRows, summary, typeSamples, menuDraft, menuRows, imageName, KINDS, LIMITS, SLIDER_MAX, MENU_LOOKS, savedCode, savedLink } from "/viewer-sample.mjs";
 // (V5c: viewer-snap.mjs, the picture maker, is loaded only when Save / Share is opened: less to load before the preview)
 
 const $ = (id) => document.getElementById(id);
@@ -47,6 +54,8 @@ const saveS = () => { try { sessionStorage.setItem("wtg-viewer-visit", JSON.stri
 const V = { id: S.id, shownSince: document.visibilityState === "visible" ? Date.now() : 0, seconds: S.seconds || 0, changes: S.changes || 0, quote: S.quote || null, kept: "", previewTold: false, inited: false, edited: false, touched: false };
 const q = new URLSearchParams(location.search);
 const source = Object.fromEntries(["page", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"].map((k) => [k, (q.get(k) || "").slice(0, 200)]).filter(([, v]) => v));
+const savedFrom = savedCode(q.get("saved"));   // V6: opened from a saved link (waytugo.com/v/CODE)
+if (savedFrom) source.saved = savedFrom;
 const load = window.__wtgLoad || null;   // V5: the waytugo.com page load that opened this (its script says so)
 const code = V.id.slice(0, 8).toUpperCase();
 const seconds = () => Math.min(7200, Math.round(V.seconds + (V.shownSince ? (Date.now() - V.shownSince) / 1000 : 0)));
@@ -335,7 +344,8 @@ function requestQuote() {
   keep(true);
   tell({ type: "event", name: "viewer_quote_started", kind: c.kind });
   const b = c.kind === "menu" ? boardOf(c.board) : null;   // V4: the summary names the sample board
-  if (parentOrigin) tell({ type: "quote", visit: V.id, code, summary: summary(c, { boardName: b ? b.name.replace(/^[^:]*:\s*/, "") : "" }), config: c });
+  const linked = L.code && L.fp === designNow() ? ` · Saved: ${savedLink(L.code).replace(/^https:\/\//, "")}` : "";   // V6
+  if (parentOrigin) tell({ type: "quote", visit: V.id, code, summary: summary(c, { boardName: b ? b.name.replace(/^[^:]*:\s*/, "") : "" }) + linked, config: c });
   else {   // V5b: on its own (not inside waytugo.com): the code and a link to waytugo.com's quote form, easy to see
     $("code").textContent = code; $("direct").hidden = false;
     $("direct").scrollIntoView({ block: "center", behavior: "smooth" });
@@ -506,6 +516,7 @@ async function openSheet() {
   $("sheet").hidden = false;
   $("sheet-download").disabled = true; $("sheet-share").disabled = true; $("sheet-share").hidden = true;
   $("mail").hidden = !mail.on; $("mail-send").disabled = true;
+  showLink();   // V6: the link already saved for this design, or "Get a link"
   $("sheet").querySelector(".vw-sheet-actions").classList.add("one");
   if (F.url) { URL.revokeObjectURL(F.url); F.url = ""; } $("sheet-img").removeAttribute("src");
   sheetMsg("Making your picture…");
@@ -551,15 +562,19 @@ $("mail").addEventListener("submit", async (e) => {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) { sheetMsg("Please enter your email address.", true); $("mail-to").focus(); return; }
   if (!F.file) return;
   $("mail-send").disabled = true; sheetMsg("Sending…");
+  ev("directory_email_requested"); keep(true);   // V6: asked for (directory_email_sent once it's gone)
   try {
     const { blob, type } = await pictureForEmail(F.file);
     const c = choices();
+    // V6: a link to the design in the email (saved now if it isn't yet; the email goes without one if that fails)
+    const saved = await saveLink().catch(() => "");
+    const contact = $("mail-contact").checked;
     const r = await fetch("/api/viewer-email", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ visit: V.id, email: to, image: await dataUrl(blob), website: $("mail-trap").value, kind: c.kind, name: c.name, code, fileName: F.file.name.replace(/\.png$/, `.${type}`) }) });
+      body: JSON.stringify({ visit: V.id, email: to, image: await dataUrl(blob), website: $("mail-trap").value, kind: c.kind, name: c.name, code, fileName: F.file.name.replace(/\.png$/, `.${type}`), saved, contact }) });
     const d = await r.json().catch(() => ({}));
     if (!r.ok || !d.ok) throw new Error(d.error || "Couldn't send just now. Please try again in a minute.");
     ev("directory_email_sent"); keep(true);
-    $("mail-to").value = "";
+    $("mail-to").value = ""; $("mail-contact").checked = false;
     sheetMsg(`Sent to ${to}. Check your inbox (and spam folder) in a minute or two.`);
   } catch (err) { sheetMsg(err.message, true); }
   finally { $("mail-send").disabled = !F.file; }
@@ -585,6 +600,115 @@ $("sheet-share").addEventListener("click", async () => {
   }
 });
 
+// ── V6: saved links. The design (choices and own pictures) the latest link saved; a changed design gets a new link.
+const L = { code: "", fp: "", saving: null };
+const designNow = () => { const pic = (p) => (p ? `${p.url.length}:${p.url.slice(-48)}` : "-"); return `${JSON.stringify(choices())}|${pic(own.logo)}|${pic(own.photo)}`; };
+// a picture over about 1.9 MB as a data: URL is made smaller to be saved (the screen shows it the same)
+async function forSaving(p, keepClear) {
+  if (!p) return null;
+  let url = p.url;
+  for (let w = 1200; url.length > 1_900_000 && w >= 300; w = Math.round(w * 0.75)) {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = p.url; });
+    const cv = document.createElement("canvas"); cv.width = Math.min(w, img.naturalWidth); cv.height = Math.round((img.naturalHeight * cv.width) / img.naturalWidth);
+    cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height); url = cv.toDataURL(keepClear ? "image/png" : "image/jpeg", 0.82);
+  }
+  return url.length <= 1_900_000 ? url : null;
+}
+/** Saves the design shown (once: the same design gets its code back); returns its code, or throws with the reason */
+async function saveLink() {
+  const fp = designNow();
+  if (L.code && L.fp === fp) return L.code;
+  if (L.saving?.fp === fp) return L.saving.p;
+  const p = (async () => {
+    const c = choices();
+    const r = await fetch("/api/viewer-saved", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visit: V.id, config: c, logo: c.logo === "own" ? await forSaving(own.logo, true) : null, photo: c.photo === "own" ? await forSaving(own.photo, false) : null, source }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.code) throw new Error(d.error || "Couldn't save just now. Please try again in a minute.");
+    Object.assign(L, { code: d.code, fp });
+    ev("configuration_saved"); keep(true);
+    return d.code;
+  })();
+  L.saving = { fp, p };
+  try { return await p; } finally { if (L.saving?.p === p) L.saving = null; }
+}
+function showLink() {
+  const has = !!L.code && L.fp === designNow();
+  $("link-make").hidden = has; $("link-make").disabled = false; $("link-make").textContent = "Get a link to this design";
+  $("link-row").hidden = !has; $("link-share").hidden = !has || !navigator.share;
+  if (has) $("link-url").value = savedLink(L.code);
+}
+$("link-make").addEventListener("click", async () => {
+  $("link-make").disabled = true; $("link-make").textContent = "Saving…";
+  try { await saveLink(); showLink(); sheetMsg("Your link is ready. It works for 12 months."); $("link-url").select?.(); }
+  catch (e) { $("link-make").disabled = false; $("link-make").textContent = "Get a link to this design"; sheetMsg(e.message, true); }
+});
+$("link-copy").addEventListener("click", async () => {
+  const url = $("link-url").value; if (!url) return;
+  let ok = false;
+  try { await navigator.clipboard.writeText(url); ok = true; } catch { $("link-url").select(); try { ok = document.execCommand("copy"); } catch { ok = false; } }
+  if (ok) { ev("saved_link_shared"); keep(true); sheetMsg("Link copied. Paste it into a message or an email."); }
+  else sheetMsg("Press and hold the link to copy it.", true);
+});
+$("link-share").addEventListener("click", async () => {
+  const url = $("link-url").value; if (!url) return;
+  try {
+    await navigator.share({ title: "My WayTuGo design", text: "Here's the WayTuGo design I made:", url });
+    ev("saved_link_shared"); keep(true); sheetMsg("Shared.");
+  } catch (e) { sheetMsg(e?.name === "AbortError" ? "Not shared." : "Sharing didn't work here: use Copy instead.", e?.name !== "AbortError"); }
+});
+$("link-url").addEventListener("focus", (e) => e.target.select());
+
+// ── V6: a saved link opened: its design drawn, ready to change (the link stays as it was unless saved again)
+function setPicBox(k) {
+  const box = document.querySelector(`.vw-pic[data-pic="${k}"]`); if (!box) return;
+  box.querySelector(".vw-pic-name").textContent = own[k] ? own[k].name : ""; box.querySelector("[data-drop]").hidden = !own[k];
+}
+function check(name, value) { const el = form.querySelector(`input[name="${name}"][value="${CSS.escape(String(value))}"]`); if (el) el.checked = true; }
+async function applySaved(c, logo, photo) {
+  check("kind", c.kind);
+  form.elements.name.value = c.name || ""; form.elements.subtitle.value = c.subtitle || "";
+  form.elements.tenants.value = String(c.tenants); $("tenants-out").textContent = String(c.tenants);
+  check("shape", c.shape);
+  for (const k of ["weather", "qr", "places", "contacts", "news"]) { const el = form.querySelector(`input[name="${k}"]`); if (el) el.checked = !!c[k]; }
+  own.logo = c.logo === "own" && logo ? { url: logo, name: "Your logo" } : null;
+  own.photo = c.photo === "own" && photo ? { url: photo, name: "Your photo" } : null;
+  for (const k of ["logo", "photo"]) { const el = form.querySelector(`input[name="${k}"]`); if (el) el.checked = c[k] !== "off"; setPicBox(k); }
+  if (c.kind !== "menu") check("look", c.look);
+  if ($("type")) $("type").value = c.type || "";
+  (c.rows || []).forEach((r, i) => { if (typed[i]) { typed[i].name = r.name || ""; typed[i].suite = r.suite || ""; } });
+  rowsEl.innerHTML = ""; rowsFor = ""; renderRows(); showReset();
+  if (c.kind === "menu") {
+    await loadTemplates();
+    if (c.board && boardOf(c.board)) { $("board").value = c.board; await boardChosen(); }
+    check("mlook", c.look);
+    (c.items || []).forEach((r, i) => { if (M.typed[i]) { M.typed[i].name = r.name || ""; M.typed[i].price = r.price || ""; } });
+    if (M.payload) renderItems();
+  }
+  form.dataset.kind = c.kind;
+  phoneSetup(); draw();
+}
+async function openSaved(codeIn) {
+  const note = $("saved-note");
+  try {
+    const r = await fetch(`/api/viewer-saved?code=${encodeURIComponent(codeIn)}`, { cache: "no-store" });
+    const d = await r.json().catch(() => ({}));
+    if (r.status === 404 || d.missing) {
+      note.textContent = "That saved design has expired (links last 12 months) or the link isn't complete, so here's our sample to start from.";
+      note.classList.add("bad"); note.hidden = false; return;
+    }
+    if (!r.ok || !d.config) throw new Error(String(r.status));
+    await applySaved(normalizeConfig(d.config), d.logo, d.photo);
+    Object.assign(L, { code: d.code, fp: designNow() });   // it's already saved as it is: Get a link gives the same one
+    note.textContent = `You're looking at a saved design (${d.code}). Change anything you like: the saved link stays as it was unless you save again.`;
+    note.classList.remove("bad"); note.hidden = false;
+    V.touched = true; ev("saved_link_opened"); keep(true);
+  } catch {
+    note.textContent = "We couldn't open that saved design just now. Please reload the page to try again.";
+    note.classList.add("bad"); note.hidden = false;
+  }
+}
+
 // ── the page's height, for the frame that holds it
 let lastHeight = 0;
 const tellHeight = () => { if (!parentOrigin || F.open) return; const px = Math.ceil(document.documentElement.scrollHeight); if (px !== lastHeight) { lastHeight = px; tell({ type: "height", px }); } };
@@ -595,4 +719,5 @@ renderRows();
 window.addEventListener("pageshow", (e) => { if (e.persisted) { if (F.open) closeFull(); form.reset(); for (const r of typed) { r.name = ""; r.suite = ""; } own.logo = own.photo = null; rowsEl.innerHTML = ""; renderRows(); draw(); } });
 tell({ type: "event", name: "viewer_start", kind: choices().kind });
 phoneSetup(); fit(); draw();
-window.Viewer = { visit: V, state: S, choices, KINDS, typed, own, full: F };   // for the browser checks
+if (savedFrom) openSaved(savedFrom);   // V6
+window.Viewer = { visit: V, state: S, choices, KINDS, typed, own, full: F, saved: L };   // for the browser checks

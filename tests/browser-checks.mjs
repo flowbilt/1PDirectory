@@ -2484,6 +2484,90 @@ try {
     await d.close();
   });
 
+  await check("V6: saved links: on a phone, the visitor's design (their name, a tenant typed in, their own logo) saved with Get a link to this design (waytugo.com/v/CODE, Copy), the same design keeps its link and a change needs a new one; opened from the link on a computer, the same design drawn (logo included) with a note, ready to change, its visit marked with the code and not counted as an edit; an expired or unknown link says so over the sample; embedded, Request a Quote's summary ends with the link; the contact box unticked; signed in, the console's Saved links (View, Delete) and the visit's From link", async () => {
+    const ph = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1" }), p = await ph.newPage();
+    const errs = []; p.on("pageerror", (e) => errs.push(String(e)));
+    await p.goto(`${B}/viewer.html?utm_source=meta&utm_medium=paid_social&utm_campaign=dir_demo`); await p.waitForTimeout(2500);
+    await p.fill('input[name="name"]', "Saved Test Tower"); await p.locator('input[name="name"]').blur();
+    await p.locator('#rows .vw-row[data-i="0"] input[data-row="name"]').evaluate((el) => { el.closest(".vw-step")?.classList.add("open"); el.closest("#more")?.classList.add("open"); });
+    await p.locator('#rows .vw-row[data-i="0"] input[data-row="name"]').fill("Acme Law", { force: true });
+    await p.locator('#rows .vw-row[data-i="0"] input[data-row="suite"]').fill("200", { force: true }); await p.locator('#rows .vw-row[data-i="0"] input[data-row="suite"]').blur();
+    await p.locator('.vw-pic[data-pic="logo"] input[type=file]').setInputFiles("public/waytugo-logo.png"); await p.waitForTimeout(1200);
+    const id = await p.evaluate(() => window.Viewer.visit.id);
+    await p.click("#pv-tap"); await p.waitForTimeout(900); await p.click("#full-save"); await p.waitForTimeout(500);
+    assert(await p.isVisible("#link-make") && await p.isHidden("#link-row"), "Get a link first");
+    assert(!(await p.isChecked("#mail-contact")), "the contact box unticked");
+    await p.click("#link-make"); await p.waitForSelector("#link-row:not([hidden])", { timeout: 15000 });
+    const url = await p.inputValue("#link-url"), code = url.split("/v/")[1];
+    assert(/^https:\/\/waytugo\.com\/v\/[2-9ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/.test(url), url);
+    assert((await p.textContent("#sheet-msg")).includes("12 months"), await p.textContent("#sheet-msg"));
+    const kept = (await sb(`viewer_saved?code=eq.${code}&select=*`)).data[0];
+    assert(kept && kept.visit === id && kept.has_logo && kept.config.name === "Saved Test Tower" && kept.config.rows[0].name === "Acme Law" && kept.source.utm_campaign === "dir_demo", JSON.stringify(kept && { ...kept, logo: !!kept.logo }));
+    await ph.grantPermissions(["clipboard-read", "clipboard-write"], { origin: B }).catch(() => {});
+    await p.click("#link-copy"); await p.waitForTimeout(400);
+    await shot(p, "v6-link-phone");
+    // the same design keeps its link; a change needs a new one
+    await p.click("#sheet-close"); await p.click("#full-save"); await p.waitForTimeout(400);
+    assert(await p.inputValue("#link-url") === url && await p.isHidden("#link-make"), "the same link");
+    await p.click("#sheet-close"); await p.click("#full-back"); await p.waitForTimeout(500);
+    await p.fill('input[name="subtitle"]', "1 Main St"); await p.locator('input[name="subtitle"]').blur();
+    await p.click("#pv-tap"); await p.waitForTimeout(900); await p.click("#full-save"); await p.waitForTimeout(400);
+    assert(await p.isVisible("#link-make"), "changed: Get a link again");
+    await p.waitForTimeout(5500);
+    let row = await visitOf(id);
+    assert(row.events.configuration_saved === 1 && row.events.saved_link_shared >= 1, JSON.stringify(row.events));
+    // opened from the link on a computer
+    const q = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    q.on("pageerror", (e) => errs.push(String(e)));
+    await q.goto(`${B}/viewer.html?saved=${code.toLowerCase()}&utm_source=saved_link&utm_medium=referral`); await q.waitForTimeout(3500);
+    assert(await q.inputValue('input[name="name"]') === "Saved Test Tower" && await q.locator('#rows .vw-row[data-i="0"] input[data-row="name"]').inputValue() === "Acme Law"
+      && await q.locator('#rows .vw-row[data-i="0"] input[data-row="suite"]').inputValue() === "200", "the design's choices");
+    assert(await q.isVisible("#saved-note") && (await q.textContent("#saved-note")).includes(code), await q.textContent("#saved-note"));
+    assert(await q.evaluate(() => !!window.Viewer.own.logo && window.Viewer.own.logo.url.startsWith("data:image/png")) && (await q.textContent('.vw-pic[data-pic="logo"] .vw-pic-name')).includes("Your logo"), "their logo");
+    const scr = q.frameLocator("#pv");
+    assert((await scr.locator("body").textContent()).includes("Saved Test Tower") && (await scr.locator("body").textContent()).includes("Acme Law"), "drawn");
+    assert(((await scr.locator("#logo").getAttribute("src")) || "").startsWith("data:image/png"), "their logo on the screen");
+    await shot(q, "v6-opened-desktop");
+    const id2 = await q.evaluate(() => window.Viewer.visit.id);
+    await q.waitForTimeout(1500);
+    row = await visitOf(id2);
+    assert(row.source.saved === code && row.source.utm_source === "saved_link" && row.events.saved_link_opened === 1 && !row.events.configuration_edited && row.config?.name === "Saved Test Tower", JSON.stringify({ s: row.source, e: row.events }));
+    assert((await sb(`viewer_saved?code=eq.${code}&select=opens`)).data[0].opens >= 1, "counted");
+    await q.click("#see"); await q.waitForTimeout(800); await q.click("#full-save"); await q.waitForTimeout(400);
+    assert(await q.inputValue("#link-url") === url, "already saved as it is: the same link");
+    // an unknown (or expired) link: said, over the sample
+    const u = await browser.newPage({ viewport: { width: 1280, height: 860 } });
+    await u.goto(`${B}/viewer.html?saved=ABCDEFGH`); await u.waitForTimeout(2500);
+    assert(await u.isVisible("#saved-note") && /expired/.test(await u.textContent("#saved-note")) && await u.inputValue('input[name="name"]') === "", "the sample, with a note");
+    await u.close();
+    // embedded: Request a Quote's summary ends with the link (the design shown is the one saved)
+    const PARENT6 = PARENT5.replace('utm_campaign: "reel-v1" };', 'utm_campaign: "reel-v1" }; var sv = new URLSearchParams(location.search).get("saved"); if (sv) src.saved = sv;');
+    const e = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    await e.route(`${B}/parent6.html*`, (r) => r.fulfill({ status: 200, contentType: "text/html", body: PARENT6 }));
+    await e.goto(`${B}/parent6.html?saved=${code}`); await e.waitForTimeout(3500);
+    const ev = e.frameLocator("#wv");
+    assert(await ev.locator('input[name="name"]').inputValue() === "Saved Test Tower", "embedded, opened");
+    await ev.locator("#quote").click(); await e.waitForTimeout(800);
+    const quote = (await e.evaluate(() => window.__msgs)).find((m) => m.type === "quote");
+    assert(quote && quote.summary.endsWith(`· Saved: waytugo.com/v/${code}`) && !JSON.stringify(quote).includes("@"), JSON.stringify(quote?.summary));
+    await e.close();
+    // signed in: the console's Saved links and the visit marked
+    await boss.goto(`${B}/console.html#viewer`); await boss.reload(); await boss.waitForTimeout(3000);
+    const srow = boss.locator(`#vsaved-rows tr[data-code="${code}"]`);
+    assert(await srow.count() === 1 && (await srow.textContent()).includes("Saved Test Tower") && (await srow.textContent()).includes("Logo"), "listed");
+    assert((await boss.textContent(`#viewer-rows tr[data-id="${id2}"]`)).includes(`From link ${code}`) && (await boss.textContent(`#viewer-rows tr[data-id="${id}"]`)).includes(`Saved a link ${code}`), "the visits marked");
+    assert((await boss.textContent("#viewer-breakdown")).includes("Saved a link"), "the funnel step");
+    await srow.locator("[data-view-saved]").click(); await boss.waitForTimeout(1500);
+    assert((await boss.textContent("#viewer-dlg-line")).includes(`saved link ${code}`), await boss.textContent("#viewer-dlg-line"));
+    await shot(boss, "v6-console-saved-view");
+    await boss.evaluate(() => document.getElementById("viewer-dlg").close()); await boss.waitForTimeout(300);
+    await shot(boss, "v6-console-saved");
+    await srow.locator("[data-del-saved]").click(); await boss.waitForTimeout(800);
+    assert(!(await sb(`viewer_saved?code=eq.${code}&select=code`)).data.length && await boss.locator(`#vsaved-rows tr[data-code="${code}"]`).count() === 0, "deleted");
+    assert(!errs.length, errs.join(" | "));
+    await q.close(); await ph.close();
+  });
+
   await check("V5e: a page loaded off screen (hidden, as an app loading it ahead of a tap) is a background load until it's seen, then a visit like any other; in the console, background loads apart, quick exits marked, and every step after Stayed 3 s or more counted among those who stayed", async () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await ctx.addInitScript(() => { let hidden = true; window.__show = () => { hidden = false; document.dispatchEvent(new Event("visibilitychange")); };
@@ -2517,7 +2601,7 @@ try {
     const [dl] = await Promise.all([boss.waitForEvent("download"), boss.click("#viewer-csv")]);
     const csv = readFileSync(await dl.path(), "utf8").split("\r\n");
     const line = (code) => csv.find((l) => l.startsWith(code));
-    assert(line(bg.slice(0, 8).toUpperCase()).endsWith(",no,yes,no") && line(quick.slice(0, 8).toUpperCase()).endsWith(",yes,no,no"), `${line(bg.slice(0, 8).toUpperCase()).slice(-20)} | ${line(quick.slice(0, 8).toUpperCase()).slice(-20)}`);
+    assert(line(bg.slice(0, 8).toUpperCase()).endsWith(",no,yes,no,0,,0,0,,no,") && line(quick.slice(0, 8).toUpperCase()).endsWith(",yes,no,no,0,,0,0,,no,"), `${line(bg.slice(0, 8).toUpperCase()).slice(-20)} | ${line(quick.slice(0, 8).toUpperCase()).slice(-20)}`);
     for (const x of [bg, quick, id]) await sb(`viewer_visits?id=eq.${x}`, { method: "DELETE" });
   });
 
@@ -2547,7 +2631,7 @@ try {
     await shot(boss, "v5-console-funnel");
     const [dl] = await Promise.all([boss.waitForEvent("download"), boss.click("#viewer-csv")]);
     const csv = readFileSync(await dl.path(), "utf8"), head = csv.split("\r\n")[0];
-    assert(head.endsWith("last_active,device,browser,page_loads,viewer_started,start_ms,edits,full_previews,downloads,shares_started,shares_completed,emails_sent,quote_opened,quote_sent,snapshots,send_failures,viewer_failed,from_page_load,seen,background_load,stayed_3s") && csv.includes("facebook"), head);
+    assert(head.endsWith("last_active,device,browser,page_loads,viewer_started,start_ms,edits,full_previews,downloads,shares_started,shares_completed,emails_sent,quote_opened,quote_sent,snapshots,send_failures,viewer_failed,from_page_load,seen,background_load,stayed_3s,links_saved,saved_codes,links_shared,emails_requested,opened_from_link,contact_ok,contact_email") && csv.includes("facebook"), head);   // (V6: seven more)
     // engaged: 30 s and 2 edits (V5); a V5 visit with 9 keystroke changes but 1 edit isn't
     const e1 = await boss.evaluate(async () => { const m = await import("/console-viewer.js"); return [m.engaged({ seconds: 40, changes: 9, events: { viewer_page_loaded: 1, configuration_edited: 1 } }), m.engaged({ seconds: 40, changes: 1, events: { configuration_edited: 2 } }), m.engaged({ seconds: 40, changes: 3 })]; });
     assert(JSON.stringify(e1) === "[false,true,true]", JSON.stringify(e1));

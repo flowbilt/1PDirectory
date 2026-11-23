@@ -17,7 +17,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const SOURCE_KEYS = ["page", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
 const say = (status, body) => new Response(body ? JSON.stringify(body) : null, { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
-/** The page and the ad's utm_ words, trimmed; anything else dropped */
+/** The page and the ad's utm_ words, trimmed (V6: and a saved link's code); anything else dropped */
 export function cleanSource(s) {
   const out = {};
   if (!s || typeof s !== "object") return out;
@@ -25,6 +25,8 @@ export function cleanSource(s) {
     const v = typeof s[k] === "string" ? s[k].replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) : "";
     if (v) out[k] = v;
   }
+  // V6: the saved link the visit was opened from (its code only)
+  if (typeof s.saved === "string" && /^[2-9ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/.test(s.saved)) out.saved = s.saved;
   return out;
 }
 

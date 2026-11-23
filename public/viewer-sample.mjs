@@ -157,7 +157,16 @@ export function configProblem(c) {
  *  with it (samples and placeholders never count). viewer_error: the page failed before it started (no message kept). V5b: directory_email_sent (Email Me a Copy). V5e: viewer_loaded_unseen (the page loaded while not on
  *  screen: hidden or prerendered), viewer_seen (it was on screen at some point); one without the other is a background load. */
 export const VISIT_EVENTS = ["viewer_page_loaded", "viewer_loaded_unseen", "viewer_seen", "viewer_initialized", "configuration_edited", "full_preview_opened", "full_preview_closed",
-  "directory_image_downloaded", "directory_share_initiated", "directory_share_completed", "directory_email_sent", "quote_form_opened", "quote_submitted", "viewer_error"];
+  "directory_image_downloaded", "directory_share_initiated", "directory_share_completed", "directory_email_requested", "directory_email_sent",
+  "configuration_saved", "saved_link_opened", "saved_link_shared", "quote_form_opened", "quote_submitted", "viewer_error"];
+// V6 (DP-15): a saved link's code: 8 letters and digits without look-alikes (no 0/O, 1/I/L), as 57-viewer-saved.sql
+export const SAVED_RE = /^[2-9ABCDEFGHJKMNPQRSTUVWXYZ]{8}$/;
+export const SAVED_BASE = "https://waytugo.com/v/";
+export const savedLink = (code) => `${SAVED_BASE}${code}`;
+/** V6: a code as someone might type or paste it: upper case, spaces and dashes dropped; "" if it can't be one */
+export function savedCode(v) { const c = String(v ?? "").toUpperCase().replace(/[\s-]/g, ""); return SAVED_RE.test(c) ? c : ""; }
+// V6: the words a visitor agrees to with the contact box (kept with their address, 57-viewer-saved.sql viewer_contacts)
+export const CONTACT_WORDING = "WayTuGo (1Point USA) may contact me about this directory.";
 export function eventsProblem(e) {
   if (e === undefined || e === null) return "";
   if (typeof e !== "object" || Array.isArray(e)) return "The events are an object.";

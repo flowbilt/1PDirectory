@@ -1011,6 +1011,26 @@ through waytugo.com's own inquiry form.
   Kept visits redraw with the new samples.
 - **V5g** (DP-15, 2026-11-20; Scot: "at 10 tenants, the news drops off the board or the tenants hide behind the
   news"): the viewer starts at **8 tenants** (the slider still goes to 20), so the portrait board shows the news whole.
+- **V6** (DP-15, 2026-11-23; the Directory Builder hand-off "Save, share, and email a preview"; Scot: 12 months, the
+  visitor's own logo and photo saved, `waytugo.com/v/CODE`, a code of its own, an unticked contact box, contacts kept
+  12 months): **saved links**. Save / Share's **Get a link to this design** saves the choices and the visitor's own logo
+  and photo (as their browser shrank them; made smaller if over about 1.9 MB) through `/api/viewer-saved`
+  (`netlify/functions/viewer-saved.mjs`; `supabase/57-viewer-saved.sql` `viewer_save`, `viewer_saved_open`): a code of
+  8 letters and digits without look-alikes (`SAVED_RE`), from a cryptographic source, kept 12 months, with the saving
+  visit's campaign; the same design saved again by the same visit gets its code back; 10 a visit, 500 a day. **Copy**
+  and **Share the link…**. `viewer.html?saved=CODE` (waytugo.com's `/v/:code` redirect, with `utm_source=saved_link`)
+  draws the saved design (`applySaved`), with a note, ready to change (not counted as an edit); the visit keeps the code
+  in its source (`saved`). An unknown or expired code: the sample, with a note. **Email me a copy** saves a link too
+  and puts it in the email; its **unticked** box ("WayTuGo (1Point USA) may contact me about this directory.",
+  `CONTACT_WORDING`) keeps the address only when ticked and only once the email has gone (`viewer_contact_add`;
+  `viewer_contacts`, 12 months). Request a Quote's summary ends with `· Saved: waytugo.com/v/CODE` when the design shown
+  is the one saved. Events: `configuration_saved`, `saved_link_opened`, `saved_link_shared`,
+  `directory_email_requested`. Console (Viewer tab): the **Saved a link** step, Saved a link / Link shared / From link /
+  Contact OK on the visits, the **Saved links** and **Asked to be contacted** lists (View, Delete), Remove taking a
+  visit's links and contacts with it, CSV `links_saved`, `saved_codes`, `links_shared`, `emails_requested`,
+  `opened_from_link`, `contact_ok`, `contact_email`. waytugo.com: `waytugo-viewer-v6-handoff.md` (the `/v/:code` line
+  in `_redirects`, kept in every drop like `/d/*`; `saved` passed on to the viewer; the privacy paragraph). The events
+  for the analytics hub: `viewer-analytics-events.md`.
 
 ### Light and Dark directories (DP-14, D2)
 

@@ -1,9 +1,9 @@
 // A small stand-in for Supabase used only in tests: Auth (GoTrue) and REST (PostgREST) endpoints the app
 // uses, with row-level security that mirrors supabase/01-schema.sql. Not a database; good enough to test the app.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomUUID, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { checkMenuSpec, checkMenuContent } from "../public/menu-format.mjs";
-import { configProblem as viewerConfigProblem, eventsProblem as viewerEventsProblem } from "../public/viewer-sample.mjs";
+import { configProblem as viewerConfigProblem, eventsProblem as viewerEventsProblem, SAVED_RE } from "../public/viewer-sample.mjs";
 
 // Per-screen size ranges, % of standard: 18-sizes.sql (title, logo, brand, welcome) and 22-widget-sizes.sql (news,
 // clock, weather, contacts). A test checks the SQL, the display and the editor all say the same.
@@ -18,7 +18,7 @@ const CODE_ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const newCode = () => Array.from({ length: 6 }, () => CODE_ALPHA[Math.floor(Math.random() * CODE_ALPHA.length)]).join("");
 
 export function createFake() {
-  const T = { organizations: [], profiles: [], properties: [], directories: [], tenants: [], screens: [], audit_log: [], devices: [], device_commands: [], device_daily: [], wifi_networks: [], prepare_codes: [], alert_recipients: [], mail_settings: [], togo_scans: [], companies: [], people: [], layouts: [], layout_versions: [], layout_images: [], menu_scans: [], menus: [], menu_revisions: [], sample_links: [], viewer_visits: [], viewer_page_loads: [], viewer_email_settings: [], viewer_email_sends: [] };
+  const T = { organizations: [], profiles: [], properties: [], directories: [], tenants: [], screens: [], audit_log: [], devices: [], device_commands: [], device_daily: [], wifi_networks: [], prepare_codes: [], alert_recipients: [], mail_settings: [], togo_scans: [], companies: [], people: [], layouts: [], layout_versions: [], layout_images: [], menu_scans: [], menus: [], menu_revisions: [], sample_links: [], viewer_visits: [], viewer_page_loads: [], viewer_email_settings: [], viewer_email_sends: [], viewer_saved: [], viewer_contacts: [] };
   const storage = new Map();   // bucket/path -> { bytes, mime, cacheControl } (E1b)
   const SERVICE_ONLY = new Set(["togo_scans", "devices", "device_commands", "device_daily", "wifi_networks", "prepare_codes", "alert_recipients", "mail_settings", "menu_scans", "viewer_email_settings", "viewer_email_sends"]); // row-level security on, no policies: server key only
   // Columns of screens signed-in users may read (supabase/06-trust.sql, plus sizes from 18 and no_cec from 21). hardware is server-only.
@@ -115,7 +115,7 @@ export function createFake() {
     const me = who.profile; if (!me) return false;
     if (me.role === "platform_admin") return table !== "profiles" && table !== "audit_log" && table !== "layout_versions"   // versions: the site only
       && table !== "menu_revisions"                                       // 32: revisions only through menu_save
-      && !((table === "viewer_visits" || table === "viewer_page_loads") && op !== "delete")   // 48, 54: kept only through viewer_record, viewer_page_record
+      && !(["viewer_visits", "viewer_page_loads", "viewer_saved", "viewer_contacts"].includes(table) && op !== "delete")   // 48, 54, 57: kept only through their functions
       && !(table === "layout_images" && op !== "update");                // pictures: added and removed by the site only (30)
     if (table === "tenants") return dirOrg(row.directory_id) === me.org_id;
     if (table === "people") return companyOrg(row.company_id) === me.org_id;            // 26-people.sql
@@ -613,7 +613,8 @@ export function createFake() {
       { const problem = viewerEventsProblem(p_events); if (problem) throw bad(problem); }
       if (p_quote != null && !["started", "sent"].includes(p_quote)) throw bad("A quote is started or sent.");
       const src = p_source || {};
-      if (typeof src !== "object" || Object.entries(src).some(([k, v]) => !["page", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"].includes(k) || typeof v !== "string" || v.length > 200)) throw bad("The source is the page and the ad's utm_ words.");
+      if (typeof src !== "object" || Object.entries(src).some(([k, v]) => !["page", "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "saved"].includes(k) || typeof v !== "string" || v.length > 200
+        || (k === "saved" && !SAVED_RE.test(v)))) throw bad("The source is the page, the ad's utm_ words and a saved link's code.");   // V6: "saved"
       if (p_device != null && !["phone", "tablet", "desktop"].includes(p_device)) throw bad("The device is phone, tablet or desktop.");
       if (p_browser != null && !["facebook", "instagram", "other"].includes(p_browser)) throw bad("The browser is facebook, instagram or other.");
       const clamp = (v, max) => Math.min(max, Math.max(0, Number(v) || 0));
@@ -652,6 +653,44 @@ export function createFake() {
     viewer_email_release({ p_visit, p_hash }) {
       const mine = T.viewer_email_sends.filter((x) => x.visit === p_visit && x.addr_hash === p_hash && Date.parse(x.at) > Date.now() - 6e5);
       if (mine.length) T.viewer_email_sends = T.viewer_email_sends.filter((x) => x !== mine[mine.length - 1]);
+      return null;
+    },
+    // 57-viewer-saved.sql: saved links (12 months, the visitor's own logo and photo with them) and permission to contact
+    viewer_save({ p_visit, p_config, p_logo = null, p_photo = null, p_source = null }) {
+      if (!p_visit || !p_config) return { error: "bad" };
+      { const problem = viewerConfigProblem(p_config); if (problem) throw Object.assign(new Error(problem), { status: 400 }); }
+      const pic = (v) => v == null || (/^data:image\/(png|jpeg);base64,/.test(v) && v.length <= 2000000);
+      if (!pic(p_logo) || !pic(p_photo)) return { error: "picture" };
+      const nowMs = Date.now();
+      T.viewer_saved = T.viewer_saved.filter((x) => Date.parse(x.expires_at) > nowMs);
+      if (!T.viewer_visits.some((v) => v.id === p_visit && Date.parse(v.started_at) > nowMs - 864e5)) return { error: "visit" };
+      const md5 = (t) => createHash("md5").update(t).digest("hex");
+      const fp = md5(`${JSON.stringify(p_config)}|${p_logo ? md5(p_logo) : "-"}|${p_photo ? md5(p_photo) : "-"}`);
+      const same = T.viewer_saved.find((x) => x.visit === p_visit && x.fingerprint === fp);
+      if (same) return { code: same.code, again: true };
+      if (T.viewer_saved.filter((x) => x.visit === p_visit).length >= 10) return { error: "visit-limit" };
+      if (T.viewer_saved.filter((x) => Date.parse(x.created_at) > nowMs - 864e5).length >= 500) return { error: "daily-limit" };
+      const A = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+      let code; do { code = Array.from({ length: 8 }, () => A[randomInt(31)]).join(""); } while (T.viewer_saved.some((x) => x.code === code));
+      const { saved: _s, ...src } = p_source || {};
+      T.viewer_saved.push({ code, created_at: now(), expires_at: new Date(nowMs + 365 * 864e5).toISOString(), visit: p_visit, config: p_config, logo: p_logo, photo: p_photo,
+        has_logo: !!p_logo, has_photo: !!p_photo, fingerprint: fp, source: src, opens: 0, last_opened: null });
+      return { code };
+    },
+    viewer_saved_open({ p_code }) {
+      const code = String(p_code || "").toUpperCase(), r = T.viewer_saved.find((x) => x.code === code && Date.parse(x.expires_at) > Date.now());
+      if (!r) return { missing: true };
+      r.opens += 1; r.last_opened = now();
+      return { code: r.code, config: r.config, logo: r.logo, photo: r.photo, created_at: r.created_at, expires_at: r.expires_at };
+    },
+    viewer_contact_add({ p_visit, p_email, p_wording, p_code = null }) {
+      if (!p_visit || !/^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(p_email || "") || !p_wording) return "bad";
+      const nowMs = Date.now();
+      T.viewer_contacts = T.viewer_contacts.filter((x) => Date.parse(x.expires_at) > nowMs);
+      if (!T.viewer_visits.some((v) => v.id === p_visit && Date.parse(v.started_at) > nowMs - 864e5)) return "visit";
+      if (T.viewer_contacts.filter((x) => x.visit === p_visit).length >= 3) return "visit-limit";
+      T.viewer_contacts.push({ id: T.viewer_contacts.length + 1, at: now(), expires_at: new Date(nowMs + 365 * 864e5).toISOString(), visit: p_visit, email: p_email, wording: p_wording,
+        code: SAVED_RE.test(p_code || "") ? p_code : null });
       return null;
     },
     // 54-viewer-events.sql: a load of waytugo.com's viewer page, kept once per code (the site only)

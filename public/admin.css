@@ -575,6 +575,7 @@ a.button-link { display: inline-flex; align-items: center; padding: 8px 12px; bo
 .viewer-step-l { font-size: 13px; }
 .viewer-did { display: inline-block; padding: 1px 7px; margin: 1px 0; border-radius: 999px; font-size: 12px; background: #e6eefb; color: #173e7a; white-space: nowrap; }
 .viewer-did.bad { background: #fde3e1; color: #8a1c12; }
+.viewer-did.lead { background: #fff1e0; color: #8a4300; font-weight: 600; }   /* V6: asked to be contacted */
 tr.viewer-load-only td { color: #7a8594; }
 .viewer-all { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; }
 .viewer-dlg-snaps { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
