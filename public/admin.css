@@ -589,3 +589,9 @@ tr.viewer-load-only td { color: #7a8594; }
 .vmail-test { display: inline-flex; gap: 6px; align-items: center; }
 .vmail-form .vmail-on { display: flex; flex-direction: row; justify-content: flex-start; align-items: center; gap: 8px; width: auto; }
 .vmail-form .vmail-on input { width: auto; margin: 0; }
+/* V8 (DP-15): a person's buildings (People) */
+.b-list { display: grid; gap: 4px; margin: 4px 0 6px 26px; max-height: 240px; overflow: auto; }
+.b-list input:disabled + * , .b-list label:has(input:disabled) { opacity: .55; }
+#f-b-pick .label { display: block; font-weight: 600; margin-bottom: 4px; }
+button.ghost.small { padding: 2px 8px; font-size: 12px; margin-left: 6px; }
+#f-b-pick .check { font-weight: 400; padding-bottom: 3px; }

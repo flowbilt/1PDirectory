@@ -4243,6 +4243,71 @@ test("V7: Show on a TV: a TV gets a 4-digit code and a secret (only fingerprints
     "revoke all on public.viewer_tv from anon, authenticated", "grant execute on function public.viewer_tv_pair(text, uuid, text) to service_role"]) assert.ok(sql.includes(w), w);
 });
 
+test("V8: buildings per person: invited limited to chosen buildings (each in their account); listed with them; changed to All and back; a limited person sees only their buildings' directories and tenants (no screens, Pis, menus, layouts, pictures or people) and saves them, but not another building's; can't manage people; an account admin with all buildings sets their staff's buildings but can't move accounts or change their own; 1Point moves a person to another account (their list emptied, still limited)", async () => {
+  const admin = await login("scot@1pointusa.com", "admin-pass"), owner = await login("leighann@barber.test", "owner-pass");
+  const barber = fake.T.organizations.find((o) => o.name === "Barber Companies").id, other = fake.T.organizations.find((o) => o.name === "Other Owner LLC").id;
+  const props = fake.T.properties.filter((p) => p.org_id === barber);
+  assert.ok(props.length >= 2, "Barber has more than one building");
+  const [b1, b2] = props, otherProp = fake.T.properties.find((p) => p.org_id === other);
+  const call = (t, method, body, q = "") => users(req(`/api/users${q}`, { method, token: t, body }));
+  // invited by the account admin, limited to one building; a building from another account refused
+  assert.equal((await call(owner, "POST", { action: "invite", email: "pm1@barber.test", role: "org_editor", buildings: [otherProp.id] })).status, 400);
+  let r = await call(owner, "POST", { action: "invite", email: "pm1@barber.test", full_name: "Property Manager", role: "org_editor", buildings: [b1.id] });
+  assert.equal(r.status, 201, await r.clone().text());
+  const pm = fake.T.profiles.find((x) => x.email === "pm1@barber.test");
+  assert.equal(pm.all_buildings, false); assert.deepEqual(fake.T.profile_properties.filter((x) => x.user_id === pm.user_id).map((x) => x.property_id), [b1.id]);
+  let list = (await (await call(owner, "GET")).json()).users;
+  assert.deepEqual(list.find((u) => u.user_id === pm.user_id).buildings, [b1.id]);
+  assert.equal(list.find((u) => u.email === "leighann@barber.test").buildings, null, "everyone else: all");
+  // signed in as them: only their building
+  fake.users.get(pm.user_id).password = "pm-pass";
+  const pmT = await login("pm1@barber.test", "pm-pass");
+  const rest = async (t, path, opts = {}) => { const x = await fake.handle(new Request(`${SB}/rest/v1/${path}`, { method: opts.method || "GET", headers: { apikey: ANON_KEY, Authorization: `Bearer ${t}`, "Content-Type": "application/json", Prefer: opts.prefer || "" }, body: opts.body ? JSON.stringify(opts.body) : undefined })); return { status: x.status, d: x.status === 204 ? null : await x.json().catch(() => null) }; };
+  assert.deepEqual((await rest(pmT, "properties?select=id")).d.map((x) => x.id), [b1.id]);
+  const d1 = fake.T.directories.find((d) => d.property_id === b1.id), d2 = fake.T.directories.find((d) => d.property_id === b2.id);
+  assert.ok((await rest(pmT, "directories?select=id")).d.every((x) => fake.T.directories.find((d) => d.id === x.id).property_id === b1.id));
+  for (const t of ["screens", "menus", "layouts", "layout_images"]) assert.equal((await rest(pmT, `${t}?select=id`)).d.length, 0, t);
+  assert.equal((await rest(pmT, "profiles?select=user_id")).d.length, 1, "only themselves");
+  // they save their building's tenants; not another building's
+  r = await rest(pmT, "tenants", { method: "POST", prefer: "return=minimal", body: [{ directory_id: d1.id, sort: 999, name: "PM Test Tenant", suite: "1" }] });
+  assert.ok(r.status < 300, JSON.stringify(r));
+  if (d2) assert.equal((await rest(pmT, "tenants", { method: "POST", prefer: "return=minimal", body: [{ directory_id: d2.id, sort: 999, name: "Sneaky", suite: "1" }] })).status, 403);
+  // no people, no Pis, no pictures
+  assert.equal((await users(req("/api/users", { token: pmT }))).status, 403);
+  assert.equal((await devices(req("/api/devices", { token: pmT }))).status, 403, "Pis: 1Point only (as for every customer login)");
+  // All buildings, then back to one; an empty list: none
+  assert.equal((await call(owner, "PATCH", { user_id: pm.user_id, buildings: "all" })).status, 200);
+  assert.equal(fake.T.profiles.find((x) => x.user_id === pm.user_id).all_buildings, true);
+  assert.ok((await rest(pmT, "properties?select=id")).d.length >= 2);
+  assert.equal((await call(owner, "PATCH", { user_id: pm.user_id, buildings: [] })).status, 200);
+  assert.equal((await rest(pmT, "properties?select=id")).d.length, 0, "none chosen: none");
+  assert.equal((await call(owner, "PATCH", { user_id: pm.user_id, buildings: [b2.id] })).status, 200);
+  assert.deepEqual((await rest(pmT, "properties?select=id")).d.map((x) => x.id), [b2.id]);
+  // the account admin can't move accounts or change their own buildings; 1Point moves them (list emptied, still limited)
+  const me = fake.T.profiles.find((x) => x.email === "leighann@barber.test");
+  assert.equal((await call(owner, "PATCH", { user_id: pm.user_id, org_id: other })).status, 403);
+  assert.equal((await call(owner, "PATCH", { user_id: me.user_id, buildings: [b1.id] })).status, 400);
+  assert.equal((await call(admin, "PATCH", { user_id: pm.user_id, org_id: other })).status, 200);
+  const moved = fake.T.profiles.find((x) => x.user_id === pm.user_id);
+  assert.ok(moved.org_id === other && moved.all_buildings === false && !fake.T.profile_properties.some((x) => x.user_id === pm.user_id));
+  assert.equal((await rest(pmT, "properties?select=id")).d.length, 0);
+  assert.equal((await call(admin, "PATCH", { user_id: pm.user_id, buildings: [otherProp.id] })).status, 200);
+  assert.deepEqual((await rest(pmT, "properties?select=id")).d.map((x) => x.id), [otherProp.id]);
+  // a limited account admin manages no one
+  r = await call(owner, "POST", { action: "invite", email: "pm2@barber.test", role: "org_admin", buildings: [b1.id] });
+  assert.equal(r.status, 201);
+  const pm2 = fake.T.profiles.find((x) => x.email === "pm2@barber.test"); fake.users.get(pm2.user_id).password = "pm2-pass";
+  const pm2T = await login("pm2@barber.test", "pm2-pass");
+  assert.equal((await users(req("/api/users", { token: pm2T }))).status, 403);
+  // the pages: People's Buildings and Account; the console and editor for a limited login
+  const cjs = readFileSync(new URL("../public/console.js", import.meta.url), "utf8"), chtml = readFileSync(new URL("../public/console.html", import.meta.url), "utf8"), ejs = readFileSync(new URL("../public/edit.js", import.meta.url), "utf8");
+  assert.ok(chtml.includes("<th>Buildings</th>") && chtml.includes('id="tab-screens"') && cjs.includes("data-buildings") && cjs.includes("data-org") && cjs.includes('$("tab-screens").hidden = S.limited'));
+  assert.ok(ejs.includes('if (S.limited) $("sizes-panel").hidden = true;'));
+  const sql = readFileSync(new URL("../supabase/60-buildings-per-person.sql", import.meta.url), "utf8");
+  for (const w of ["all_buildings boolean not null default true", "create or replace function public.may_property", "'buildings_only'", "profile_properties_guard", "profiles_moved"]) assert.ok(sql.includes(w), w);
+  fake.T.tenants = fake.T.tenants.filter((t) => t.name !== "PM Test Tenant");
+});
+
 test("V5e: background loads and quick exits: the page's first script counts a load off screen (hidden or prerendered) and when it's seen; the console leaves background loads out and counts the steps among visitors who stayed 3 seconds or more", async () => {
   const html = readFileSync(new URL("../public/viewer.html", import.meta.url), "utf8"), con = readFileSync(new URL("../public/console-viewer.js", import.meta.url), "utf8");
   assert.ok(html.includes('document.visibilityState === "visible" && !document.prerendering') && html.includes("s.ev.viewer_loaded_unseen = (s.ev.viewer_loaded_unseen || 0) + 1") && html.includes('document.addEventListener("prerenderingchange", seenNow)'));

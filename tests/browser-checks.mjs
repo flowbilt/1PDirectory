@@ -2625,6 +2625,54 @@ try {
     await tv.close(); await ph.close();
   });
 
+  await check("V8: buildings per person, signed in: as 1Point, People's Change limits the Front Desk editor to one building; signed in as them, the console shows only that building (no Screens, People or Menus tabs), the directory editor opens it without screen sizes and publishes a tenant change, and another building's directory is refused; Change back to All buildings restores them", async () => {
+    const { data: barber } = await sb("organizations?name=eq.Barber%20Companies&select=id");
+    const { data: props } = await sb(`properties?org_id=eq.${barber[0].id}&select=id,name&order=name.asc`);
+    const { data: dirs } = await sb(`directories?select=id,property_id,title`);
+    const keep = props.find((p) => dirs.some((d) => d.property_id === p.id)), other = props.find((p) => p.id !== keep.id && dirs.some((d) => d.property_id === p.id));
+    const d1 = dirs.find((d) => d.property_id === keep.id), d2 = dirs.find((d) => d.property_id === other.id);
+    const { data: [ed] } = await sb("profiles?email=eq.editor@barber.test&select=user_id");
+    // as 1Point: Change → Only these → the one building
+    await boss.goto(`${B}/console.html#people`); await boss.reload(); await boss.waitForTimeout(2500);
+    const row = boss.locator(`#people-rows tr:has([data-buildings="${ed.user_id}"])`);
+    assert((await row.textContent()).includes("All buildings"), "All to start");
+    await row.locator("[data-buildings]").click(); await boss.waitForTimeout(300);
+    assert(await boss.isVisible("#b-list") && (await boss.textContent("#b-list")).includes(keep.name), "the account's buildings");
+    await boss.check('input[name="b-scope"][value="some"]');
+    await boss.check(`#b-list input[value="${keep.id}"]`);
+    await shot(boss, "v8-people-buildings");
+    await boss.click("#dlg-ok"); await boss.waitForTimeout(1500);
+    assert((await row.textContent()).includes(keep.name) && !(await row.textContent()).includes("All buildings"), await row.textContent());
+    // signed in as them
+    const p = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    const errs = []; p.on("pageerror", (e) => errs.push(String(e))); p.on("dialog", (d) => d.accept());
+    await signIn(p, "editor@barber.test", "editor-pass");
+    await p.waitForTimeout(1500);
+    assert(await p.isHidden("#tab-screens") && await p.isHidden("#tab-people") && await p.isHidden("#tab-menus"), "no Screens, People or Menus");
+    assert(await p.isVisible("#panel-buildings"), "Buildings first");
+    const bt = await p.textContent("#panel-buildings");
+    assert(bt.includes(keep.name) && !bt.includes(other.name), "only their building");
+    assert((await p.textContent("#who")).includes("1 building"), await p.textContent("#who"));
+    await shot(p, "v8-limited-console");
+    await p.goto(`${B}/edit.html?d=${d1.id}`); await p.waitForTimeout(3000);
+    assert(await p.isHidden("#sizes-panel"), "no per-screen sizes");
+    const before = (await sb(`tenants?directory_id=eq.${d1.id}&select=id,suite&order=sort.asc,name.asc&limit=1`)).data[0];
+    await p.locator("#tenant-rows .t-suite").first().fill("V8-1");
+    await p.click("#save"); await p.waitForTimeout(2000);
+    const after = (await sb(`tenants?id=eq.${before.id}&select=suite`)).data[0];
+    assert(after.suite === "V8-1", `saved: ${JSON.stringify(after)}`);
+    await sb(`tenants?id=eq.${before.id}`, { method: "PATCH", body: JSON.stringify({ suite: before.suite }) });
+    await p.goto(`${B}/edit.html?d=${d2.id}`); await p.waitForTimeout(2500);
+    assert(await p.isVisible("#load-error") && (await p.textContent("#load-error")).includes("don't have access"), "another building's directory refused");
+    assert(!errs.length, errs.join(" | "));
+    await p.close();
+    // back to All buildings
+    await boss.reload(); await boss.waitForTimeout(2500);
+    await boss.locator(`[data-buildings="${ed.user_id}"]`).click(); await boss.waitForTimeout(300);
+    await boss.check('input[name="b-scope"][value="all"]'); await boss.click("#dlg-ok"); await boss.waitForTimeout(1500);
+    assert((await boss.locator(`#people-rows tr:has([data-buildings="${ed.user_id}"])`).textContent()).includes("All buildings"), "restored");
+  });
+
   await check("V5e: a page loaded off screen (hidden, as an app loading it ahead of a tap) is a background load until it's seen, then a visit like any other; in the console, background loads apart, quick exits marked, and every step after Stayed 3 s or more counted among those who stayed", async () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await ctx.addInitScript(() => { let hidden = true; window.__show = () => { hidden = false; document.dispatchEvent(new Event("visibilitychange")); };

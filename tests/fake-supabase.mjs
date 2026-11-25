@@ -18,7 +18,7 @@ const CODE_ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const newCode = () => Array.from({ length: 6 }, () => CODE_ALPHA[Math.floor(Math.random() * CODE_ALPHA.length)]).join("");
 
 export function createFake() {
-  const T = { organizations: [], profiles: [], properties: [], directories: [], tenants: [], screens: [], audit_log: [], devices: [], device_commands: [], device_daily: [], wifi_networks: [], prepare_codes: [], alert_recipients: [], mail_settings: [], togo_scans: [], companies: [], people: [], layouts: [], layout_versions: [], layout_images: [], menu_scans: [], menus: [], menu_revisions: [], sample_links: [], viewer_visits: [], viewer_page_loads: [], viewer_email_settings: [], viewer_email_sends: [], viewer_saved: [], viewer_contacts: [], viewer_tv: [], viewer_tv_tries: [] };
+  const T = { organizations: [], profiles: [], properties: [], directories: [], tenants: [], screens: [], audit_log: [], devices: [], device_commands: [], device_daily: [], wifi_networks: [], prepare_codes: [], alert_recipients: [], mail_settings: [], togo_scans: [], companies: [], people: [], layouts: [], layout_versions: [], layout_images: [], menu_scans: [], menus: [], menu_revisions: [], sample_links: [], viewer_visits: [], viewer_page_loads: [], viewer_email_settings: [], viewer_email_sends: [], viewer_saved: [], viewer_contacts: [], viewer_tv: [], viewer_tv_tries: [], profile_properties: [] };
   const storage = new Map();   // bucket/path -> { bytes, mime, cacheControl } (E1b)
   const SERVICE_ONLY = new Set(["togo_scans", "devices", "device_commands", "device_daily", "wifi_networks", "prepare_codes", "alert_recipients", "mail_settings", "menu_scans", "viewer_email_settings", "viewer_email_sends", "viewer_tv", "viewer_tv_tries"]); // row-level security on, no policies: server key only
   // Columns of screens signed-in users may read (supabase/06-trust.sql, plus sizes from 18 and no_cec from 21). hardware is server-only.
@@ -87,25 +87,34 @@ export function createFake() {
   const propOrg = (pid) => T.properties.find((x) => x.id === pid)?.org_id;
   const layoutOrg = (lid) => T.layouts.find((x) => x.id === lid)?.org_id;
   const dirOrg = (did) => { const d = T.directories.find((x) => x.id === did); const p = d && T.properties.find((x) => x.id === d.property_id); return p?.org_id; };
+  // 60-buildings-per-person.sql: a person limited to buildings (all_buildings false) uses only the ones listed for them
+  const limitedOf = (me) => !!me && me.role !== "platform_admin" && me.all_buildings === false;
+  const mayProp = (me, pid) => !limitedOf(me) || T.profile_properties.some((x) => x.user_id === me.user_id && x.property_id === pid);
+  const dirProp = (did) => T.directories.find((x) => x.id === did)?.property_id;
+  const companyProp = (cid) => T.companies.find((x) => x.id === cid)?.property_id;
+  const inDir = (me, did) => dirOrg(did) === me.org_id && mayProp(me, dirProp(did));
+  const inCompany = (me, cid) => companyOrg(cid) === me.org_id && mayProp(me, companyProp(cid));
   function canSee(table, row, who) {
     if (who.service) return true;
     if (SERVICE_ONLY.has(table)) return false;
     const me = who.profile; if (!me) return false;
     if (me.role === "platform_admin") return true;
+    const lim = limitedOf(me);   // 60: a person limited to buildings: theirs only, nothing account-wide, no screens
     switch (table) {
       case "organizations": return row.id === me.org_id;
-      case "profiles": return row.user_id === me.user_id || (me.role === "org_admin" && row.org_id === me.org_id);
-      case "properties": return row.org_id === me.org_id;
-      case "directories": return dirOrg(row.id) === me.org_id;
-      case "tenants": return dirOrg(row.directory_id) === me.org_id;
-      case "screens": return dirOrg(row.directory_id) === me.org_id || (!!row.property_id && propOrg(row.property_id) === me.org_id);   // 29
-      case "layouts": return row.org_id === me.org_id;                   // 29-layout-engine.sql
-      case "layout_versions": return layoutOrg(row.layout_id) === me.org_id;
-      case "layout_images": return row.org_id === me.org_id;            // 30-layout-images.sql
-      case "menus": return row.org_id === me.org_id;                     // 32-menus.sql
-      case "menu_revisions": return T.menus.find((m) => m.id === row.menu_id)?.org_id === me.org_id;
-      case "companies": return companyOrg(row.id) === me.org_id;
-      case "people": return companyOrg(row.company_id) === me.org_id;
+      case "profiles": return row.user_id === me.user_id || (me.role === "org_admin" && !lim && row.org_id === me.org_id);
+      case "profile_properties": return row.user_id === me.user_id || (me.role === "org_admin" && !lim && profileOf(row.user_id)?.org_id === me.org_id);
+      case "properties": return row.org_id === me.org_id && mayProp(me, row.id);
+      case "directories": return inDir(me, row.id);
+      case "tenants": return inDir(me, row.directory_id);
+      case "screens": return !lim && (dirOrg(row.directory_id) === me.org_id || (!!row.property_id && propOrg(row.property_id) === me.org_id));   // 29
+      case "layouts": return !lim && row.org_id === me.org_id;                   // 29-layout-engine.sql
+      case "layout_versions": return !lim && layoutOrg(row.layout_id) === me.org_id;
+      case "layout_images": return !lim && row.org_id === me.org_id;            // 30-layout-images.sql
+      case "menus": return !lim && row.org_id === me.org_id;                     // 32-menus.sql
+      case "menu_revisions": return !lim && T.menus.find((m) => m.id === row.menu_id)?.org_id === me.org_id;
+      case "companies": return inCompany(me, row.id);
+      case "people": return inCompany(me, row.company_id);
       default: return false;
     }
   }
@@ -113,15 +122,15 @@ export function createFake() {
     if (who.service) return true;
     if (SERVICE_ONLY.has(table)) return false;
     const me = who.profile; if (!me) return false;
-    if (me.role === "platform_admin") return table !== "profiles" && table !== "audit_log" && table !== "layout_versions"   // versions: the site only
+    if (me.role === "platform_admin") return table !== "profiles" && table !== "audit_log" && table !== "layout_versions" && table !== "profile_properties"   // versions, building lists: the site only
       && table !== "menu_revisions"                                       // 32: revisions only through menu_save
       && !(["viewer_visits", "viewer_page_loads", "viewer_saved", "viewer_contacts"].includes(table) && op !== "delete")   // 48, 54, 57: kept only through their functions
       && !(table === "layout_images" && op !== "update");                // pictures: added and removed by the site only (30)
-    if (table === "tenants") return dirOrg(row.directory_id) === me.org_id;
-    if (table === "people") return companyOrg(row.company_id) === me.org_id;            // 26-people.sql
-    if (op === "update" && table === "companies") return companyOrg(row.id) === me.org_id; // no insert: the tenant list makes them
-    if (op === "update" && table === "properties") return row.org_id === me.org_id;
-    if (op === "update" && table === "directories") return dirOrg(row.id) === me.org_id;
+    if (table === "tenants") return inDir(me, row.directory_id);
+    if (table === "people") return inCompany(me, row.company_id);            // 26-people.sql
+    if (op === "update" && table === "companies") return inCompany(me, row.id); // no insert: the tenant list makes them
+    if (op === "update" && table === "properties") return row.org_id === me.org_id && mayProp(me, row.id);
+    if (op === "update" && table === "directories") return inDir(me, row.id);
     return false;
   }
 
@@ -262,6 +271,7 @@ export function createFake() {
     return c.errors.length ? `${c.errors[0].where}: ${c.errors[0].msg}` : null;
   }
   function checkRow(table, row, before) {
+    if (table === "profile_properties" && propOrg(row.property_id) !== profileOf(row.user_id)?.org_id) return "That building isn't in this person's account.";   // 60
     if (table === "organizations" && row.kind !== undefined && !["owner", "manager", "templates", "samples"].includes(row.kind)) return "new row violates check constraint \"organizations_kind_check\"";   // 36
     if (table === "sample_links") {   // 36-templates.sql
       if (!/^[a-z0-9][a-z0-9-]{2,39}$/.test(String(row.slug || "").toLowerCase())) return "new row violates check constraint \"sample_links_slug_check\"";
@@ -380,6 +390,7 @@ export function createFake() {
         if (table === "properties" || table === "directories" || table === "menus") { r.updated_at = now(); if (table !== "menus") r.updated_by = who.uid || null; }
         if (table === "tenants") { linkTenant(r, before); touchDir(r.directory_id, who.uid); }
         if (table === "people") touchCompany(r.company_id, who.uid);
+        if (table === "profiles" && before.org_id !== r.org_id) T.profile_properties = T.profile_properties.filter((x) => x.user_id !== r.user_id);   // 60
         if (table === "companies" && ["show_people", "show_title", "show_phone", "show_email", "name"].some((k) => before[k] !== r[k])) touchCompany(r.id, who.uid);
       });
       return wantRows ? out(rows.map((r) => ({ ...r }))) : out(undefined, 204);
@@ -392,6 +403,7 @@ export function createFake() {
       if (table === "menus") for (const r of rows) { const n = T.layouts.filter((x) => x.menu_id === r.id).length; if (n) return err(409, `The menu "${r.name}" feeds ${n} layout(s). Choose no menu for them first.`); }
       if (table === "menus") { const ids = new Set(rows.map((r) => r.id)); T.menu_revisions = T.menu_revisions.filter((v) => !ids.has(v.menu_id)); }
       T[table] = T[table].filter((r) => !rows.includes(r));
+      if (table === "properties") { const ids = new Set(rows.map((r) => r.id)); T.profile_properties = T.profile_properties.filter((x) => !ids.has(x.property_id)); }   // 60
       if (table === "tenants") new Set(rows.map((r) => r.directory_id)).forEach((d) => touchDir(d, who.uid));
       if (table === "people") new Set(rows.map((r) => r.company_id)).forEach((c) => touchCompany(c, who.uid));
       if (table === "directories") { const ids = new Set(rows.map((r) => r.id)); T.tenants = T.tenants.filter((t) => !ids.has(t.directory_id)); T.screens.forEach((s) => { if (ids.has(s.directory_id)) s.directory_id = null; }); }
@@ -424,7 +436,7 @@ export function createFake() {
     set_screen_sizes({ p_screen, p_sizes = {} }, who) {
       const s = T.screens.find((x) => x.id === p_screen);
       const me = who.profile;
-      const ok = s && (who.service || me?.role === "platform_admin" || (me && s.directory_id && dirOrg(s.directory_id) === me.org_id));
+      const ok = s && (who.service || me?.role === "platform_admin" || (me && s.directory_id && dirOrg(s.directory_id) === me.org_id && !limitedOf(me)));
       if (!ok) throw Object.assign(new Error("That screen doesn't exist, or you don't have access to it."), { status: 403 });
       const outSizes = {};
       for (const [name, [lo, hi]] of Object.entries(SIZE_RANGES)) {
@@ -570,14 +582,14 @@ export function createFake() {
     },
     togo_scan_count({ p_directory }, who) {
       const me = who.profile;
-      if (!(who.service || me?.role === "platform_admin" || (me && dirOrg(p_directory) === me.org_id))) throw Object.assign(new Error("That directory doesn't exist, or you don't have access to it."), { status: 403 });
+      if (!(who.service || me?.role === "platform_admin" || (me && inDir(me, p_directory)))) throw Object.assign(new Error("That directory doesn't exist, or you don't have access to it."), { status: 403 });
       const since = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date(Date.parse(now()) - 30 * 86400_000));
       const rows = T.togo_scans.filter((x) => x.directory_id === p_directory);
       return { last30: rows.filter((x) => x.day > since).reduce((n, x) => n + x.scans, 0), total: rows.reduce((n, x) => n + x.scans, 0) };
     },
     togo_replace_code({ p_directory }, who) {
       const me = who.profile, d = T.directories.find((x) => x.id === p_directory);
-      if (!d || !(who.service || me?.role === "platform_admin" || (me && dirOrg(p_directory) === me.org_id))) throw Object.assign(new Error("That directory doesn't exist, or you don't have access to it."), { status: 403 });
+      if (!d || !(who.service || me?.role === "platform_admin" || (me && inDir(me, p_directory)))) throw Object.assign(new Error("That directory doesn't exist, or you don't have access to it."), { status: 403 });
       let c; do { c = newCode(); } while (T.directories.some((x) => x.togo_code === c));
       d.togo_code = c; d.updated_at = now();
       return c;
@@ -821,7 +833,7 @@ export function createFake() {
     },
     menu_scan_count({ p_layout }, who) {
       const me = who.profile;
-      if (!(who.service || me?.role === "platform_admin" || (me && layoutOrg(p_layout) === me.org_id))) throw Object.assign(new Error("That layout doesn't exist, or you don't have access to it."), { status: 403 });
+      if (!(who.service || me?.role === "platform_admin" || (me && !limitedOf(me) && layoutOrg(p_layout) === me.org_id))) throw Object.assign(new Error("That layout doesn't exist, or you don't have access to it."), { status: 403 });
       const since = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date(Date.parse(now()) - 30 * 86400_000));
       const rows = T.menu_scans.filter((x) => x.layout_id === p_layout);
       return { last30: rows.filter((x) => x.day > since).reduce((n, x) => n + x.scans, 0), total: rows.reduce((n, x) => n + x.scans, 0) };
@@ -850,7 +862,7 @@ export function createFake() {
       const m = T.menus.find((x) => x.id === p_menu), me = who.profile;
       if (!["sold", "hidden"].includes(p_what)) throw Object.assign(new Error("A switch is sold or hidden."), { status: 400 });
       if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p_today || "")) || Math.abs(Date.parse(p_today) - Date.parse(now().slice(0, 10))) > 86400_000 * 1.5) throw Object.assign(new Error("Sold out is for today."), { status: 400 });
-      if (!m || !(who.service || me?.role === "platform_admin" || me?.org_id === m.org_id)) throw Object.assign(new Error("That menu doesn't exist, or you don't have access to it."), { status: 403 });
+      if (!m || !(who.service || me?.role === "platform_admin" || (me?.org_id === m.org_id && !limitedOf(me)))) throw Object.assign(new Error("That menu doesn't exist, or you don't have access to it."), { status: 403 });
       const content = JSON.parse(JSON.stringify(m.content || { lists: {} }));
       const es = content.lists?.[p_list]?.entries;
       if (!Array.isArray(es)) throw Object.assign(new Error("That list isn't on this menu any more."), { status: 404 });
@@ -861,7 +873,7 @@ export function createFake() {
     },
     menu_restore({ p_menu, p_rev, p_base_rev }, who) {
       const m = T.menus.find((x) => x.id === p_menu), me = who.profile;
-      if (!m || !(who.service || me?.role === "platform_admin" || me?.org_id === m.org_id)) throw Object.assign(new Error("That menu doesn't exist, or you don't have access to it."), { status: 403 });
+      if (!m || !(who.service || me?.role === "platform_admin" || (me?.org_id === m.org_id && !limitedOf(me)))) throw Object.assign(new Error("That menu doesn't exist, or you don't have access to it."), { status: 403 });
       const old = T.menu_revisions.find((x) => x.menu_id === p_menu && x.rev === p_rev);
       if (!old) throw Object.assign(new Error(`This menu has no revision ${p_rev}.`), { status: 404 });
       // 34: entries whose picture has since been removed come back without it
@@ -964,7 +976,7 @@ export function createFake() {
   function menuWrite(id, base, content, from, who) {
     const m = T.menus.find((x) => x.id === id), me = who.profile;
     const admin = !!who.service || me?.role === "platform_admin";
-    if (!m || !(admin || (me?.org_id === m.org_id && ["org_admin", "org_editor"].includes(me?.role)))) throw Object.assign(new Error("That menu doesn't exist, or you don't have access to it."), { status: 403 });
+    if (!m || !(admin || (me?.org_id === m.org_id && ["org_admin", "org_editor"].includes(me?.role) && !limitedOf(me)))) throw Object.assign(new Error("That menu doesn't exist, or you don't have access to it."), { status: 403 });
     if (!admin && !m.customer_edit) throw Object.assign(new Error("WayTuGo keeps this menu up to date for you. Contact WayTuGo for changes."), { status: 403 });
     if (base !== m.rev) {
       const last = T.menu_revisions.find((x) => x.menu_id === m.id && x.rev === m.rev);
@@ -1047,7 +1059,7 @@ export function createFake() {
     const m = path.match(/^\/admin\/users\/([\w-]+)$/);
     if (m) {
       const u = users.get(m[1]); if (!u) return err(404, "User not found");
-      if (req.method === "DELETE") { users.delete(u.id); T.profiles = T.profiles.filter((p) => p.user_id !== u.id); return out({}); }
+      if (req.method === "DELETE") { users.delete(u.id); T.profiles = T.profiles.filter((p) => p.user_id !== u.id); T.profile_properties = T.profile_properties.filter((x) => x.user_id !== u.id); return out({}); }
       return out(publicUser(u));
     }
     return err(404, "not found");

@@ -19,7 +19,7 @@
 </header>
 
 <nav class="tabs" role="tablist" aria-label="Sections">
-  <button role="tab" data-tab="screens" aria-selected="true">Screens</button>
+  <button role="tab" data-tab="screens" aria-selected="true" id="tab-screens">Screens</button>
   <button role="tab" data-tab="buildings" aria-selected="false">Buildings</button>
   <button role="tab" data-tab="people" aria-selected="false" id="tab-people">People</button>
   <button role="tab" data-tab="health" aria-selected="false" id="tab-health" hidden>Health</button>
@@ -79,7 +79,7 @@
     </div>
     <div class="table-wrap">
       <table class="grid">
-        <thead><tr><th>Person</th><th>Role</th><th class="admin-only">Account</th><th>Last sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead>
+        <thead><tr><th>Person</th><th>Role</th><th class="admin-only">Account</th><th>Buildings</th><th>Last sign-in</th><th><span class="sr-only">Actions</span></th></tr></thead>
         <tbody id="people-rows"></tbody>
       </table>
     </div>

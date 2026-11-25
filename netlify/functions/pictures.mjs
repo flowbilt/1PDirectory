@@ -23,6 +23,7 @@ async function rightsFor(profile, orgId) {
   if (!UUID.test(String(orgId || ""))) throw fail(400, "Choose the account.");
   if (profile.role === "platform_admin") return "all";
   if (profile.org_id !== orgId || !["org_admin", "org_editor"].includes(profile.role)) throw fail(403, "Those pictures aren't in your account.");
+  if (profile.buildings) throw fail(403, "The account's pictures aren't available to a login limited to buildings.");   // V8
   const open = await db(`menus?org_id=eq.${enc(orgId)}&customer_edit=is.true&select=id&limit=1`);
   return open.length ? "change" : "see";
 }

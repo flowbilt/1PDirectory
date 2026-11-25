@@ -243,7 +243,7 @@
 
   function renderStatus() {
     const s = S.screens;
-    if (!s.length) { $("checkin").textContent = "No screen shows this directory yet"; $("open-display").hidden = true; return; }
+    if (!s.length) { $("checkin").textContent = S.limited ? "" : "No screen shows this directory yet"; $("open-display").hidden = true; return; }   // (V8: a limited login sees no screens)
     const fresh = s.filter((x) => x.last_seen && Date.now() - Date.parse(x.last_seen) < 15 * 60000).length;
     $("checkin").textContent = s.length === 1 ? (s[0].last_seen ? `Screen checked in ${since(s[0].last_seen)}` : "Screen hasn't checked in yet") : `${fresh} of ${s.length} screens online`;
     $("checkin").classList.toggle("stale", fresh < s.length);
@@ -640,7 +640,7 @@
         if (JSON.stringify(s.sizes || {}) !== s.saved) await Auth.db("rpc/set_screen_sizes", { method: "POST", body: { p_screen: s.id, p_sizes: s.sizes || {} } });
       }
       await load(); fill(); setDirty(false); pushPreview();
-      toast(S.screens.length ? "Published. Screens update within a minute." : "Saved. No screen shows this directory yet.");
+      toast(S.screens.length || S.limited ? "Published. Screens update within a minute." : "Saved. No screen shows this directory yet.");
     } catch (ex) {
       toast(ex.message, true);
     } finally {
@@ -653,7 +653,10 @@
   (async () => {
     try {
       await Auth.requireSession();
-      await Auth.me();
+      const me = await Auth.me();
+      // V8 (DP-15): a login limited to buildings sees no screens: no per-screen sizes or screen status here
+      S.limited = me.role !== "platform_admin" && me.all_buildings === false;
+      if (S.limited) $("sizes-panel").hidden = true;
       try { const c = await Auth.config(); S.mapsKey = c.mapsKey || ""; S.togoBase = c.togoBase || ""; } catch { S.mapsKey = ""; }
       await load();
       fill();

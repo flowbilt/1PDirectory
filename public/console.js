@@ -210,7 +210,7 @@
         <ul class="dir-list">${ds.map((d) => {
           const scr = S.screens.filter((s) => s.directory_id === d.id);
           return `<li><a href="/edit.html?d=${d.id}"><strong>${esc(d.title)}</strong>${d.subtitle ? ` · ${esc(d.subtitle)}` : ""}</a>
-            <span class="sub">${S.tenantCount[d.id] || 0} tenants · ${scr.length ? scr.map((s) => `<span class="dot ${status(s)}" title="${esc(s.name)}"></span>`).join("") : "no screen"}</span></li>`;
+            <span class="sub">${S.tenantCount[d.id] || 0} tenants${S.limited ? "" : ` · ${scr.length ? scr.map((s) => `<span class="dot ${status(s)}" title="${esc(s.name)}"></span>`).join("") : "no screen"}`}</span></li>`;   // (V8: a limited login sees no screens)
         }).join("") || `<li class="sub">No directories yet.</li>`}${S.screens.filter((s) => s.layout_id && s.property_id === p.id).map((s) =>
           `<li><span><strong>${esc(s.name)}</strong> · layout: ${esc(layout(s.layout_id)?.name || "")}</span><span class="sub"><span class="dot ${status(s)}" title="${esc(s.name)}"></span></span></li>`).join("")}</ul>
         ${S.admin ? `<footer><button type="button" class="ghost" data-add-dir="${p.id}">Add directory</button><button type="button" class="ghost" data-edit-prop="${p.id}">Building details</button>
@@ -296,13 +296,57 @@
     $("people-rows").innerHTML = S.people.map((u) => `<tr>
       <td><strong>${esc(u.full_name || u.email)}</strong>${u.full_name ? `<div class="sub">${esc(u.email)}</div>` : ""}</td>
       <td>${u.is_me ? roleName(u.role) : `<select data-role="${u.user_id}" aria-label="Role for ${esc(u.email)}">${roles.map((r) => `<option value="${r}"${r === u.role ? " selected" : ""}>${roleName(r)}</option>`).join("")}</select>`}</td>
-      <td class="admin-only">${esc(u.org_name || (u.role === "platform_admin" ? "1Point" : ""))}</td>
+      <td class="admin-only">${u.role === "platform_admin" || u.is_me ? esc(u.org_name || (u.role === "platform_admin" ? "1Point" : ""))
+        : `<select data-org="${u.user_id}" aria-label="Account for ${esc(u.email)}">${S.orgs.map((o) => `<option value="${o.id}"${o.id === u.org_id ? " selected" : ""}>${esc(o.name)}</option>`).join("")}</select>`}</td>
+      <td>${buildingsCell(u)}</td>
       <td>${u.last_sign_in_at ? since(u.last_sign_in_at) : `<span class="warn">Invited, not signed in yet</span>`}</td>
       <td class="actions">${u.is_me ? `<span class="sub">You</span>` : `
         <button type="button" class="ghost" data-email="${u.user_id}">${u.last_sign_in_at ? "Send password reset" : "Resend invitation"}</button>
         <button type="button" class="ghost danger" data-remove="${u.user_id}">Remove</button>`}</td></tr>`).join("");
   }
+  // V8 (DP-15, 60-buildings-per-person.sql): a person's buildings: all of their account's, or the ones chosen
+  const namesOf = (ids) => ids.map((id) => prop(id)?.name).filter(Boolean);
+  function buildingsCell(u) {
+    if (u.role === "platform_admin") return '<span class="sub">All</span>';
+    const label = u.buildings == null ? "All buildings" : u.buildings.length ? esc(namesOf(u.buildings).join(", ") || `${u.buildings.length} building${u.buildings.length === 1 ? "" : "s"}`)
+      : '<span class="warn">No buildings yet</span>';
+    return `${label}${u.is_me ? "" : ` <button type="button" class="ghost small" data-buildings="${u.user_id}">Change</button>`}`;
+  }
+  function buildingsPicker(orgId, chosen) {   // chosen: null (all) or a list
+    const ps = S.props.filter((p) => p.org_id === orgId);
+    return `<div class="field" id="f-b-pick"><span class="label">Buildings</span>
+      <label class="check"><input type="radio" name="b-scope" value="all"${chosen == null ? " checked" : ""}> All buildings in the account</label>
+      <label class="check"><input type="radio" name="b-scope" value="some"${chosen != null ? " checked" : ""}> Only these:</label>
+      <div class="b-list" id="b-list">${ps.length ? ps.map((p) => `<label class="check"><input type="checkbox" value="${p.id}"${chosen?.includes(p.id) ? " checked" : ""}> ${esc(p.name)}</label>`).join("") : '<span class="sub">This account has no buildings yet.</span>'}</div>
+      <span class="hint">Someone limited to buildings sees only those buildings' directories and tenants: no screens, settings, menus or people.</span></div>`;
+  }
+  function pickerValue() {
+    if (document.querySelector('input[name="b-scope"]:checked')?.value !== "some") return "all";
+    return [...document.querySelectorAll("#b-list input:checked")].map((x) => x.value);
+  }
+  function pickerWire() {
+    const sync = () => { const some = document.querySelector('input[name="b-scope"]:checked')?.value === "some"; document.querySelectorAll("#b-list input").forEach((x) => (x.disabled = !some)); };
+    document.querySelectorAll('input[name="b-scope"]').forEach((x) => x.addEventListener("change", sync)); sync();
+    document.querySelectorAll("#b-list input").forEach((x) => x.addEventListener("change", () => { const some = document.querySelector('input[name="b-scope"][value="some"]'); if (some) some.checked = true; }));
+  }
+  function editBuildings(u) {
+    openDialog({
+      title: `Buildings for ${u.full_name || u.email}`,
+      ok: "Save",
+      body: buildingsPicker(u.org_id, u.buildings),
+      afterOpen: pickerWire,
+      async save() {
+        const buildings = pickerValue();
+        if (Array.isArray(buildings) && !buildings.length && !confirm("No buildings chosen: they won't see any building until you choose some. Save anyway?")) throw new Error("Choose at least one building, or All buildings.");
+        await Auth.api("/api/users", { method: "PATCH", body: { user_id: u.user_id, buildings } });
+        toast(buildings === "all" ? `${u.email} now has every building.` : `${u.email} now has ${buildings.length} building${buildings.length === 1 ? "" : "s"}.`);
+        renderPeople();
+      },
+    });
+  }
   $("people-rows").addEventListener("click", async (e) => {
+    const bb = e.target.closest("[data-buildings]");
+    if (bb) { const u = S.people.find((x) => x.user_id === bb.dataset.buildings); if (u) editBuildings(u); return; }
     const em = e.target.closest("[data-email]"), rm = e.target.closest("[data-remove]");
     try {
       if (em) { const r = await Auth.api("/api/users", { method: "POST", body: { action: "email", user_id: em.dataset.email } }); toast(`Sent a ${r.sent} email.`); }
@@ -314,6 +358,16 @@
     } catch (ex) { toast(ex.message, true); }
   });
   $("people-rows").addEventListener("change", async (e) => {
+    // V8: 1Point moves a person to another account (their building list is emptied)
+    const os = e.target.closest("[data-org]");
+    if (os) {
+      const u = S.people.find((x) => x.user_id === os.dataset.org), to = org(os.value);
+      if (!u || !to) return;
+      if (!confirm(`Move ${u.email} to ${to.name}?${u.buildings != null ? " Their buildings are cleared: choose theirs in the new account next." : " They'll have every building in it."}`)) { os.value = u.org_id; return; }
+      try { await Auth.api("/api/users", { method: "PATCH", body: { user_id: u.user_id, org_id: to.id } }); toast(`${u.email} is now in ${to.name}.`); await renderPeople(); const moved = S.people.find((x) => x.user_id === u.user_id); if (moved?.buildings != null) editBuildings(moved); }
+      catch (ex) { toast(ex.message, true); os.value = u.org_id; }
+      return;
+    }
     const sel = e.target.closest("[data-role]"); if (!sel) return;
     const u = S.people.find((x) => x.user_id === sel.dataset.role);
     let org_id;
@@ -335,10 +389,19 @@
         ${field("i-name", "Name", `<input id="i-name" maxlength="80">`)}
         ${field("i-role", "Role", `<select id="i-role">${roles.map((r) => `<option value="${r}">${roleName(r)}</option>`).join("")}</select>`,
           "Editors change tenants and building details. Account admins can also invite and remove their own people.")}
-        ${S.admin ? field("i-org", "Account", `<select id="i-org">${orgOptions()}</select>`) : ""}`,
-      afterOpen() { if (S.admin) { const sync = () => ($("f-i-org").hidden = $("i-role").value === "platform_admin"); $("i-role").addEventListener("change", sync); sync(); } },
+        ${S.admin ? field("i-org", "Account", `<select id="i-org">${orgOptions()}</select>`) : ""}
+        <div id="i-buildings"></div>`,
+      afterOpen() {
+        // V8: their buildings, from the chosen account (All by default)
+        const orgNow = () => (S.admin ? $("i-org").value : S.me.org_id);
+        const draw = () => { $("i-buildings").innerHTML = $("i-role").value === "platform_admin" ? "" : buildingsPicker(orgNow(), null); pickerWire(); };
+        if (S.admin) { const sync = () => ($("f-i-org").hidden = $("i-role").value === "platform_admin"); $("i-role").addEventListener("change", sync); sync(); $("i-org").addEventListener("change", draw); }
+        $("i-role").addEventListener("change", draw); draw();
+      },
       async save() {
-        const body = { action: "invite", email: $("i-email").value, full_name: $("i-name").value, role: $("i-role").value, org_id: S.admin ? $("i-org").value : S.me.org_id };
+        const body = { action: "invite", email: $("i-email").value, full_name: $("i-name").value, role: $("i-role").value, org_id: S.admin ? $("i-org").value : S.me.org_id,
+          ...($("i-role").value === "platform_admin" ? {} : { buildings: pickerValue() }) };
+        if (Array.isArray(body.buildings) && !body.buildings.length) throw new Error("Choose at least one building, or All buildings.");
         await Auth.api("/api/users", { method: "POST", body });
         toast(`Invitation sent to ${body.email}.`);
         renderPeople();
@@ -527,12 +590,17 @@
       $("tab-setup").hidden = !S.admin;
       $("tab-layouts").hidden = !S.admin;   // DP-11 E1a: 1Point makes and publishes layouts
       $("tab-viewer").hidden = !S.admin;    // DP-14 (V1): visits to the viewer on waytugo.com
-      $("tab-people").hidden = S.me.role === "org_editor";
+      // V8: a person limited to buildings: their buildings' directories only (no screens, people or menus)
+      S.limited = !S.admin && S.me.all_buildings === false;
+      document.body.classList.toggle("is-limited", S.limited);
+      $("tab-people").hidden = S.me.role === "org_editor" || S.limited;
+      $("tab-screens").hidden = S.limited;
       await refresh();
-      $("who").textContent = `${S.me.full_name || S.me.email} · ${S.admin ? "1Point" : org(S.me.org_id)?.name || ""} · ${roleName(S.me.role)}`;
+      if (S.limited) $("tab-menus").hidden = true;
+      $("who").textContent = `${S.me.full_name || S.me.email} · ${S.admin ? "1Point" : org(S.me.org_id)?.name || ""} · ${roleName(S.me.role)}${S.limited ? ` · ${S.props.length} building${S.props.length === 1 ? "" : "s"}` : ""}`;
       if (S.admin) { $("screen-owner").hidden = false; $("screen-owner").innerHTML = `<option value="">All accounts</option>` + orgOptions(); }
       const tab = location.hash.slice(1);
-      showTab(["screens", "buildings", "people", "health", "setup", "layouts", "menus", "accounts", "viewer"].includes(tab) && !document.querySelector(`[data-tab=${tab}]`).hidden ? tab : "screens");
+      showTab(["screens", "buildings", "people", "health", "setup", "layouts", "menus", "accounts", "viewer"].includes(tab) && !document.querySelector(`[data-tab=${tab}]`).hidden ? tab : S.limited ? "buildings" : "screens");
       // Once a minute, but only while this tab is on screen (a console left open in a background tab costs nothing),
       // and at once when it comes back. An open Pi panel refreshes itself instead (console-devices.js).
       const minuteRefresh = async () => {

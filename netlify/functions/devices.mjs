@@ -54,7 +54,7 @@ async function visibleScreens(profile) {
   for (const s of screens) {
     // A layout screen (DP-11, 29-layout-engine.sql) has its building on the screen itself
     const org = orgOfDir[s.directory_id] || (s.property_id && props.find((p) => p.id === s.property_id)?.org_id) || null;
-    if (profile.role === "platform_admin" || (org && org === profile.org_id)) out.set(s.id, { ...s, org });
+    if (profile.role === "platform_admin" || (org && org === profile.org_id && !profile.buildings)) out.set(s.id, { ...s, org });   // (V8: none for a person limited to buildings)
   }
   return out;
 }

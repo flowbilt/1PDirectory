@@ -1047,6 +1047,27 @@ through waytugo.com's own inquiry form.
   after the next change. Events `tv_paired`, `tv_stopped`. Console: a **Shown on a TV** step and badge, CSV
   `tv_paired`. 300 TVs at once at most. waytugo.com: `waytugo-viewer-v7-handoff.md` (the `/tv` line in `_redirects`,
   kept in every drop).
+- **V7a** (DP-15, 2026-11-24): **Remove a person** works again for someone who saved a menu or published a layout
+  (`supabase/59-remove-person.sql`). Remove deletes their sign-in and the database empties the "who" on what they made
+  (`on delete set null`); saved menu versions and published layout versions refused every change, so the removal was
+  undone with "Saved revisions are kept as they were…" and the person could still sign in. Each now allows only that:
+  `saved_by` / `published_by` emptied, everything else as it was (the menu history keeps `by_name`).
+- **V8** (DP-15, 2026-11-24; Scot: a property manager who manages one Barber building "doesn't need access to all
+  Barber buildings"; limited people get only their buildings' directories, tenants and tenant options, with no
+  settings, Pis, menus or layouts): **buildings per person** (`supabase/60-buildings-per-person.sql`).
+  `profiles.all_buildings` (true for everyone already set up, and the default) or the buildings in
+  `profile_properties` (each in their account; emptied when they move account; a building removed takes its rows, and
+  the person stays limited, so never quietly gains the account). `may_property`, and `directory_org`,
+  `property_org`, `company_org` answering only for a building the caller may use, keep every rule built on them
+  (directories, tenants, companies, people, directory settings, QR codes) to the person's buildings; `layout_org`
+  and `my_role` (`'buildings_only'`) close everything account-wide (menus, menu saves and switches, layouts,
+  pictures); screens are hidden from a limited person. `/api/users`: `buildings` (null/"all" or a list) on invite
+  and PATCH, each listed user's `buildings`, 1Point's move to another account (`org_id` alone); a limited person
+  manages no one; nobody changes their own buildings. `caller()` gives `profile.buildings`; `pictures.mjs` refuses a
+  limited person. Console People: a **Buildings** column with **Change** (All buildings, or Only these), 1Point's
+  **Account** choice (moving clears the list, then asks for their buildings), building checkboxes in **Invite
+  someone**. A limited login: only the **Buildings** tab (no Screens, People or Menus), "· N buildings" in the header,
+  no screen counts; the directory editor without per-screen sizes or screen status.
 
 ### Light and Dark directories (DP-14, D2)
 

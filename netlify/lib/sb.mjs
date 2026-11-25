@@ -110,6 +110,12 @@ export async function caller(req) {
   }
   const [profile] = await db(`profiles?user_id=eq.${encodeURIComponent(user.id)}&select=*`);
   if (!profile) throw Object.assign(new Error("This login isn't linked to an account yet. Contact WayTuGo."), { status: 403 });
+  // V8 (DP-15, 60-buildings-per-person.sql): a person limited to buildings (all_buildings false): profile.buildings is
+  // their list (possibly empty); everyone else: null (all of their account's, as before)
+  profile.buildings = null;
+  if (profile.all_buildings === false && profile.role !== "platform_admin") {
+    profile.buildings = (await db(`profile_properties?user_id=eq.${encodeURIComponent(user.id)}&select=property_id`)).map((r) => r.property_id);
+  }
   return { user, profile };
 }
 
