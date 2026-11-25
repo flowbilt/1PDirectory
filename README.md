@@ -11,7 +11,7 @@ Tenant directories for lobby screens, replacing Yodeck and Wix. Hosted on Netlif
 | `/menu-edit.html?m=…` | signed in | **The menu editor** (DP-12, round E2a): the customer's lists on their boards (see Menus). 1Point always; the account's admins and editors while customer editing is on |
 | `/tech.html` | 1Point | The technician page, sized for a phone: Identify, Reload screen, Reboot Pi, Orientation (called Layout before DP-11), and Wi-Fi search and join. Add it to the phone's home screen |
 | `/edit.html?d=…` | signed in | Edit one directory's tenants, plus its building's shared settings (address, logo, an owner or manager logo, background photo, contacts), with a live preview. **Sizes** (per screen; `&s=` picks the screen, as the console's Edit tenants link does): title, top logo, bottom logo and Bottom line, each 50–250% of standard within limits (`supabase/18-sizes.sql`); and since DP-08 round 10 the clock and date, weather, news and contacts, each 70–150% (`supabase/22-widget-sizes.sql`; a larger news panel grows with its text and still steps aside when the tenants need the room). Only the sliders for parts the screen shows appear. **Since DP-08 round 11:** per directory, **Show traffic map**, **Show drive times** and **Show nearby places** (all off until ticked), and per building the drive time destinations (up to 3) and nearby places (up to 20: name, distance or walking time, a short line); see The information panel. Standard is unchanged; anyone who can see the screen can change them; the screen picks them up within a minute of publishing |
-| `/d/<code>` (and `waytugo.com/d/<code>`) | anyone | **Directory to Go** (DP-08 round 12): the phone page a screen's QR code opens. Read-only: the building, address (with Open in Maps), tenants and suites (a search box for longer directories), contacts (tap to call) and the place lists when the directory shows them; the WayTuGo mark at the bottom. Only for directories with Directory to Go switched on; every open is counted per directory per day (no personal data). waytugo.com forwards `/d/*` here (see The information panel and Directory to Go) |
+| `/d/<code>` (and `waytugo.com/d/<code>`) | anyone | **Directory to Go** (DP-08 round 12): the phone page a screen's QR code opens. Read-only: the building, address (with Open in Maps), tenants and suites (a search box for longer directories), contacts (tap to call) and the place lists when the directory shows them; the WayTuGo mark at the bottom. Only for directories with Directory to Go switched on; every open is counted per directory per day (no personal data). waytugo.com forwards `/d/*` here (see The information panel and Directory to Go). DP-15 V9: with 1Point's premium, company cards with people, Call, Text and Email (`POST /d/<code>/card`; see People on Directory to Go) |
 | `/?device=<serial>` | lobby screens | What a Pi shows: whichever screen the console assigns it to. A screen that shows a **layout** (DP-11) moves itself to `/board.html` with the same options, and back to `/` when it shows a directory again, so a Pi's address never changes |
 | `/?screen=ppi-2s` | lobby screens | A fixed screen. Older screens use `?site=landmark-center`, which still works |
 | `/?screen=ppi-2s&view=1` | anyone | Looking at a screen (the console's **View** button). Shows the same thing but doesn't count as the screen checking in |
@@ -114,6 +114,37 @@ directory in the editor and is off until ticked. Its text size is the editor's *
 - **Never anywhere else:** people go only to screens marked touch, only with the switch on, only those ticked Show, and
   only the details shown. Display-only screens and the Directory to Go phone page never get them
   (`supabase/26-people.sql`).
+- **On phones, as a premium (DP-15 V9):** see People on Directory to Go below. Display-only screens still never get
+  them, and the phone page gets them only with 1Point's premium on and the owner's phone switch for that company.
+
+## People on Directory to Go (DP-15 V9)
+
+For a building whose lobby screen stays display-only (first: In-Rel at Inverness 40): visitors who scan the QR code
+tap a company on their phone for its card, as on a touch screen, and reach its people. Touch screens don't change.
+`supabase/62-people-to-go.sql`.
+
+- **A WayTuGo premium, per directory:** in the directory editor's Directory to Go section, 1Point (only) ticks **People
+  on phones** and notes the **Permission on file** (e.g. "Form signed 11/25, Jane Smith"; needed to switch it on), then
+  **Save the premium switch** (saves at once). Who and when are kept and logged. The customer sees whether it's included.
+- **The owner chooses, per company** (People under a tenant): **Show … people on phones (Directory to Go)**, separate
+  from **… on touch screens** (either, both or neither), and which actions phones offer: **Call**, **Text**, **Email**.
+  The person's own **Show** tick still decides who appears; the company's **Title** choice applies on phones too.
+  A person has a new **Mobile (for texts)**. Call needs a full number (7+ digits: an extension can't be called), Text a
+  mobile (10+ digits), Email a real address. Under each company, a plain summary says what goes where ("On the lobby
+  screen: the company name and suite only. On phones: 3 people, with Call (2), Text (1), Email (3).").
+- **On the phone:** tenants are buttons (with "3 people ›" when a company has people on phones); a tap opens the
+  company card (suite, note, people with title and suite). Each action asks first ("Text Jane Smith now?") and opens
+  the visitor's own app. Text and Email ask **Who's arriving?** (name required, company optional; kept on that phone
+  for the visit only, never sent to WayTuGo) and fill in: "Hi Jane, this is John Doe from Acme Co. I'm in the lobby at
+  Inverness 40 to see you." (the email's subject: "John Doe (Acme Co) has arrived to see Jane Smith – Inverness 40
+  lobby"). The visitor can edit it before sending. Call just dials.
+- **Harder to harvest:** the page itself carries no one's details (`togo_page` marks which companies have a card and how
+  many people). `POST /d/<code>/card { c }` (`togo_card`) gives one company's people, only for a company listed in
+  that directory with its phone switch on, at most 40 cards in 10 minutes per phone (a hashed fingerprint of the
+  connection and browser for the day; no address kept) and 600 an hour per directory. waytugo.com's existing `/d/*`
+  forward carries it; no change to that site.
+- **Later (not built):** messages sent by WayTuGo itself ("I've arrived", no app needed): a texting provider, carrier
+  registration, per-message costs and employee consent; and it can't know who "I" is without asking the visitor.
 
 ## The touch directory (DP-09 round 15)
 

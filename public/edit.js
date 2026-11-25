@@ -36,17 +36,23 @@
   // company shares one list. The database makes and links the companies from the tenant names. Each list is a "box":
   // keyed by its company, or by the tenant row for a tenant not yet published.
   const PERSON_FIELDS = [["first_name", "First name", 60], ["last_name", "Last name", 60], ["title", "Title", 80],
-    ["phone", "Phone or ext.", 40], ["email", "Email", 120], ["suite", "Suite, if different", 16]];
-  const blankPerson = () => ({ id: crypto.randomUUID(), first_name: "", last_name: "", title: "", phone: "", email: "", suite: "", show: true });
+    ["phone", "Phone or ext.", 40], ["mobile", "Mobile (for texts)", 40], ["email", "Email", 120], ["suite", "Suite, if different", 16]];
+  const blankPerson = () => ({ id: crypto.randomUUID(), first_name: "", last_name: "", title: "", phone: "", mobile: "", email: "", suite: "", show: true });
+  // V9 (62-people-to-go.sql): what a phone may offer, by the same rules as togo_card
+  const digits = (v) => String(v || "").replace(/[^0-9]/g, "").length;
+  const ACTIONS = [["togo_call", "Call", (x) => digits(x.phone) >= 7], ["togo_text", "Text", (x) => digits(x.mobile) >= 10],
+    ["togo_email", "Email", (x) => /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x.email || "")]];
+  const BOX_KEYS = ["show_people", "show_title", "show_phone", "show_email", "togo_people", "togo_call", "togo_text", "togo_email"];
   const named = (x) => (x.first_name || "").trim() || (x.last_name || "").trim();
   async function loadPeople() {
     S.boxes = new Map();
     try {
-      const cos = await Auth.db(`companies?property_id=eq.${S.prop.id}&select=id,name,show_people,show_title,show_phone,show_email`);
+      const cos = await Auth.db(`companies?property_id=eq.${S.prop.id}&select=*`);
       const ids = cos.map((c) => c.id);
       const people = ids.length ? await Auth.db(`people?company_id=in.(${ids.join(",")})&select=*&order=sort.asc,last_name.asc,first_name.asc`) : [];
       for (const c of cos) S.boxes.set(c.id, { key: c.id, company_id: c.id, show_people: !!c.show_people, show_title: c.show_title !== false,
-        show_phone: !!c.show_phone, show_email: !!c.show_email, people: people.filter((x) => x.company_id === c.id).map((x) => ({ ...x })), dirty: false });
+        show_phone: !!c.show_phone, show_email: !!c.show_email,
+        togo_people: !!c.togo_people, togo_call: !!c.togo_call, togo_text: !!c.togo_text, togo_email: !!c.togo_email, people: people.filter((x) => x.company_id === c.id).map((x) => ({ ...x })), dirty: false });
       S.peopleOff = false;
     } catch { S.peopleOff = true; }            // 26-people.sql not run yet: the rest of the editor works as before
     for (const t of S.tenants) {
@@ -56,7 +62,8 @@
   }
   function boxFor(t) {
     if (!t.box) t.box = `new:${t.id}`;
-    if (!S.boxes.has(t.box)) S.boxes.set(t.box, { key: t.box, company_id: null, show_people: false, show_title: true, show_phone: false, show_email: false, people: [], dirty: false });
+    if (!S.boxes.has(t.box)) S.boxes.set(t.box, { key: t.box, company_id: null, show_people: false, show_title: true, show_phone: false, show_email: false,
+      togo_people: false, togo_call: false, togo_text: false, togo_email: false, people: [], dirty: false });
     return S.boxes.get(t.box);
   }
   function renderBox(t, i) {
@@ -70,12 +77,14 @@
           <label class="check inline"><input type="checkbox" class="ps-phone"${b.show_phone ? " checked" : ""}> Phone or ext.</label>
           <label class="check inline"><input type="checkbox" class="ps-email"${b.show_email ? " checked" : ""}> Email</label></span>
       </div>
-      <p class="hint">${b.show_people ? "Visitors tap the company on a touch screen to see the people ticked Show, with the details ticked above." : "<strong class=\"people-off\">Switched off:</strong> no one in this list shows on any screen, whatever their own Show tick. Tick the box above to show the people ticked Show. They're kept for the building either way."}
-        Shared by every screen in this building that lists the company. Display-only screens and the Directory to Go page never show people.</p>
+      <p class="hint">${b.show_people ? "Visitors tap the company on a touch screen to see the people ticked Show, with the details ticked above." : "<strong class=\"people-off\">Not on touch screens:</strong> tick the box above to show the people ticked Show there."}
+        They're kept for the building either way, and shared by every screen in this building that lists the company.</p>
+      ${phoneHead(t, b)}
+      ${whereSummary(b)}
       <ol class="people-rows">${b.people.map((x, pi) => `<li class="person" data-pi="${pi}">
         ${PERSON_FIELDS.map(([f, label, n]) => `<input class="p-${f}" value="${esc(x[f])}" placeholder="${label}" aria-label="${label}" maxlength="${n}"${f === "email" ? ' type="email" inputmode="email"' : f === "phone" ? ' inputmode="tel"' : ""}>`).join("")}
         <span class="person-actions">
-          <label class="check inline${b.show_people ? "" : " waiting"}"><input type="checkbox" class="p-show"${x.show !== false ? " checked" : ""}> ${b.show_people ? "Show" : "Show (once the company is switched on)"}</label>
+          <label class="check inline${b.show_people || (S.dir.togo_people && b.togo_people) ? "" : " waiting"}"><input type="checkbox" class="p-show"${x.show !== false ? " checked" : ""}> ${b.show_people || (S.dir.togo_people && b.togo_people) ? "Show" : "Show (once the company is switched on)"}</label>
           <button type="button" class="icon-btn" data-pact="up" aria-label="Move up" ${pi === 0 ? "disabled" : ""}>↑</button>
           <button type="button" class="icon-btn" data-pact="down" aria-label="Move down" ${pi === b.people.length - 1 ? "disabled" : ""}>↓</button>
           <button type="button" class="icon-btn remove" data-pact="remove" aria-label="Remove ${esc([x.first_name, x.last_name].join(" ").trim() || "person")}">Remove</button>
@@ -85,16 +94,47 @@
         <span class="hint">${b.people.filter(named).length} ${b.people.filter(named).length === 1 ? "person" : "people"}</span></div>
     </div>`;
   }
+  /** V9: people on phones (Directory to Go), separate from touch screens: shown once 1Point has the premium on. */
+  function phoneHead(t, b) {
+    if (!S.dir.togo_people) return `<p class="hint phone-off">People on phones (Directory to Go) is a WayTuGo premium: visitors who scan the QR code tap a company to see its people and call, text or email them. Ask WayTuGo to add it for this directory.</p>`;
+    return `<div class="people-head${b.togo_people ? "" : " off"}">
+        <label class="check"><input type="checkbox" class="p-togo"${b.togo_people ? " checked" : ""}> Show ${esc(t.name || "this company")}'s people on phones (Directory to Go)</label>
+        <span class="people-details"><span class="hint">Phones offer:</span>
+          ${ACTIONS.map(([k, label]) => `<label class="check inline"><input type="checkbox" class="pt-${k.slice(5)}"${b[k] ? " checked" : ""}> ${label}</label>`).join("")}</span>
+      </div>
+      <p class="hint">Each asks the visitor first, then opens their own phone's app. Text and Email ask their name and fill in "Hi Jane, this is … I'm in the lobby at ${esc(S.prop.name)} to see you." Call needs a full number (not an extension); Text needs a Mobile (for texts).</p>`;
+  }
+  /** V9: plainly, what goes where: this directory's screens and its phone page. */
+  function whereSummary(b) {
+    const shown = b.people.filter((x) => named(x) && x.show !== false), n = (k) => `${k} ${k === 1 ? "person" : "people"}`;
+    const touch = S.screens.filter((s) => s.touch).length, plain = S.screens.length - touch;
+    const details = [b.show_title && "title", b.show_phone && "phone", b.show_email && "email"].filter(Boolean);
+    const lines = [];
+    if (plain || !S.screens.length) lines.push(`<li><b>On the lobby screen${plain > 1 ? "s" : ""}:</b> the company name and suite only.</li>`);
+    if (touch) lines.push(`<li><b>On touch screens:</b> ${b.show_people && shown.length ? `${n(shown.length)}${details.length ? `, with ${details.join(", ")}` : ""}.` : "no people."}</li>`);
+    if (!S.dir.togo_enabled) lines.push(`<li><b>On phones:</b> the Directory to Go QR code is off for this directory.</li>`);
+    else if (!S.dir.togo_people) lines.push(`<li><b>On phones:</b> the company name and suite only.</li>`);
+    else if (!b.togo_people || !shown.length) lines.push(`<li><b>On phones:</b> the company card, with no people.</li>`);
+    else {
+      const acts = ACTIONS.filter(([k]) => b[k]).map(([k, label, ok]) => `${label} (${shown.filter(ok).length})`);
+      lines.push(`<li><b>On phones:</b> ${n(shown.length)}${acts.length ? `, with ${acts.join(", ")}` : ", with no Call, Text or Email"}.</li>`);
+    }
+    return `<ul class="where">${lines.join("")}</ul>`;
+  }
   /** What's typed in the open lists, back into the boxes. */
   function readBoxes() {
     for (const el of $("tenant-rows").querySelectorAll(".people-box:not(.same)")) {
       const b = S.boxes.get(el.dataset.box); if (!b) continue;
-      const was = JSON.stringify([b.show_people, b.show_title, b.show_phone, b.show_email, b.people]);
+      const was = JSON.stringify([BOX_KEYS.map((k) => b[k]), b.people]);
       b.show_people = el.querySelector(".p-on").checked; b.show_title = el.querySelector(".ps-title").checked;
       b.show_phone = el.querySelector(".ps-phone").checked; b.show_email = el.querySelector(".ps-email").checked;
+      if (el.querySelector(".p-togo")) {   // (V9: only there with 1Point's premium on)
+        b.togo_people = el.querySelector(".p-togo").checked;
+        for (const [k] of ACTIONS) b[k] = el.querySelector(`.pt-${k.slice(5)}`).checked;
+      }
       b.people = [...el.querySelectorAll(".person")].map((row) => ({ ...b.people[Number(row.dataset.pi)],
         ...Object.fromEntries(PERSON_FIELDS.map(([f]) => [f, row.querySelector(`.p-${f}`).value.trim()])), show: row.querySelector(".p-show").checked }));
-      if (JSON.stringify([b.show_people, b.show_title, b.show_phone, b.show_email, b.people]) !== was) b.dirty = true;
+      if (JSON.stringify([BOX_KEYS.map((k) => b[k]), b.people]) !== was) b.dirty = true;
     }
   }
   function peopleLabel(t) {
@@ -111,7 +151,7 @@
       const target = t && saved.find((x) => x.id === t.id)?.company_id;
       if (!target) continue;                                     // its tenant was removed or left blank: nothing to save
       await Auth.db(`companies?id=eq.${target}`, { method: "PATCH", prefer: "return=minimal",
-        body: { show_people: b.show_people, show_title: b.show_title, show_phone: b.show_phone, show_email: b.show_email } });
+        body: Object.fromEntries(BOX_KEYS.map((k) => [k, !!b[k]])) });
       // A list typed for another company (a rename to a name that already exists) is copied, never moved
       const same = target === b.company_id;
       const rows = b.people.filter(named).map((x, i) => ({ id: same ? x.id : crypto.randomUUID(), company_id: target, sort: i * 10,
@@ -136,7 +176,7 @@
     $("weather-on").checked = d.weather_enabled !== false;
     $("map-on").checked = !!d.map_enabled; $("times-on").checked = !!d.times_enabled; $("amen-on").checked = !!d.amenities_enabled;
     renderDestinations(); renderLists();
-    $("togo-on").checked = !!d.togo_enabled; $("togo-line").value = d.togo_line || ""; renderTogo();
+    $("togo-on").checked = !!d.togo_enabled; $("togo-line").value = d.togo_line || ""; renderTogo(); renderTogoPeople();
     $("kbd-on").checked = !!d.touch_keyboard;
     fillLook();
     $("address").value = p.address || "";
@@ -237,8 +277,14 @@
   $("editor").addEventListener("change", (e) => {
     if (!e.target.matches("select, input[type=checkbox]")) return;
     changed();
-    if (e.target.matches(".p-on")) { const k = e.target.closest(".people-box").dataset.box; renderTenants();
-      $("tenant-rows").querySelector(`.people-box[data-box="${CSS.escape(k)}"] .p-on`)?.focus(); }
+    // A company's switches and Show ticks redraw its list (V9: the "what goes where" summary follows them)
+    const box = e.target.closest(".people-box");
+    if (box && e.target.matches("input[type=checkbox]")) {
+      const k = box.dataset.box, cls = [...e.target.classList].find((c) => /^p[st]?-/.test(c)), pi = e.target.closest(".person")?.dataset.pi;
+      renderTenants();
+      const nb = $("tenant-rows").querySelector(`.people-box[data-box="${CSS.escape(k)}"]`);
+      (pi != null ? nb?.querySelector(`.person[data-pi="${pi}"] .${cls}`) : nb?.querySelector(`.${cls}`))?.focus();
+    }
   });
 
   function renderStatus() {
@@ -497,6 +543,35 @@
     } catch { $("togo-scans").textContent = "scans not available"; }
   }
   $("togo-on").addEventListener("change", renderTogo);
+  // V9 (62-people-to-go.sql): people on phones, a WayTuGo premium. 1Point switches it, with the permission on file;
+  // it saves at once (not with Publish), and the customer sees whether it's included.
+  function renderTogoPeople() {
+    const d = S.dir, el = $("togo-people"), when = d.togo_people_at ? new Date(d.togo_people_at).toLocaleDateString() : "";
+    if (!S.admin) {
+      el.innerHTML = `<p class="hint">${d.togo_people ? "<strong>People on phones is included:</strong> choose each company's people under its People button in Tenants." : "People on phones (tap a company, then call, text or email its people) is a WayTuGo premium. Ask WayTuGo to add it."}</p>`;
+      return;
+    }
+    el.innerHTML = `<div class="premium"><span class="label">WayTuGo premium (1Point only)</span>
+      <label class="check"><input type="checkbox" id="tp-on"${d.togo_people ? " checked" : ""}> People on phones: company cards with people, Call, Text and Email</label>
+      <div class="field"><label for="tp-note">Permission on file <span class="hint">needed to switch it on, e.g. "Form signed 11/25, Jane Smith"</span></label>
+        <input id="tp-note" maxlength="200" value="${esc(d.togo_people_note || "")}"></div>
+      <div class="logo-actions"><button type="button" id="tp-save" class="ghost">Save the premium switch</button>
+        <span class="hint">${when ? `Last changed ${esc(when)}.` : "Never switched on."} Saves at once; the customer then chooses each company's people.</span></div></div>`;
+  }
+  $("togo-people").addEventListener("click", async (e) => {
+    if (!e.target.closest("#tp-save")) return;
+    const on = $("tp-on").checked, note = $("tp-note").value.trim();
+    if (on && !note) { toast("Note the permission on file first.", true); $("tp-note").focus(); return; }
+    try {
+      const r = await Auth.db("rpc/togo_people_set", { method: "POST", body: { p_directory: S.dir.id, p_on: on, p_note: note } });
+      Object.assign(S.dir, { togo_people: !!r.on, togo_people_note: r.note || "", togo_people_at: r.at || null });
+      renderTogoPeople(); readBoxes(); renderTenants();
+      toast(r.on ? "People on phones is on for this directory." : "People on phones is off for this directory.");
+    } catch (ex) { toast(ex.message, true); }
+  });
+  // (its inputs aren't edits to publish)
+  $("togo-people").addEventListener("input", (e) => e.stopPropagation());
+  $("togo-people").addEventListener("change", (e) => e.stopPropagation());
   $("togo-replace").addEventListener("click", async () => {
     if (!confirm("Replace the code? The QR code on the screen changes within a minute, and the old link stops working, including any copy someone saved or shared.")) return;
     try {
@@ -656,6 +731,7 @@
       const me = await Auth.me();
       // V8 (DP-15): a login limited to buildings sees no screens: no per-screen sizes or screen status here
       S.limited = me.role !== "platform_admin" && me.all_buildings === false;
+      S.admin = me.role === "platform_admin";   // (V9: 1Point's premium switch for people on phones)
       if (S.limited) $("sizes-panel").hidden = true;
       try { const c = await Auth.config(); S.mapsKey = c.mapsKey || ""; S.togoBase = c.togoBase || ""; } catch { S.mapsKey = ""; }
       await load();

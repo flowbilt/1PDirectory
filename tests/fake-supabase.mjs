@@ -189,10 +189,10 @@ export function createFake() {
   const defaults = {
     organizations: () => ({ id: randomUUID(), kind: "owner", notes: "", picture_room: 100, created_at: now() }),
     properties: () => ({ id: randomUUID(), address: "", timezone: "America/Chicago", lat: null, lon: null, logo: "", logo_replaces_name: false, company_logo: "", logo_swap: false, background: {}, destinations: [], amenities: [], place_lists: [], managed_by: {}, leased_by: {}, footer: "", created_at: now(), updated_at: now() }),
-    directories: () => ({ id: randomUUID(), subtitle: "", footer_override: null, news_enabled: true, rotate_seconds: 12, weather_enabled: true, map_enabled: false, times_enabled: false, amenities_enabled: false, togo_enabled: false, togo_line: "", togo_code: newCode(), touch_keyboard: false, look: "dark", look_when: null, created_at: now(), updated_at: now() }),
+    directories: () => ({ id: randomUUID(), subtitle: "", footer_override: null, news_enabled: true, rotate_seconds: 12, weather_enabled: true, map_enabled: false, times_enabled: false, amenities_enabled: false, togo_enabled: false, togo_line: "", togo_code: newCode(), touch_keyboard: false, look: "dark", look_when: null, togo_people: false, togo_people_note: "", togo_people_at: null, togo_people_by: null, created_at: now(), updated_at: now() }),
     tenants: () => ({ id: randomUUID(), sort: 0, suite: "", arrow: "", note: "", company_id: null }),
-    companies: () => ({ id: randomUUID(), show_people: false, show_title: true, show_phone: false, show_email: false, created_at: now(), updated_at: now() }),
-    people: () => ({ id: randomUUID(), sort: 0, first_name: "", last_name: "", title: "", phone: "", email: "", suite: "", show: true, created_at: now(), updated_at: now() }),
+    companies: () => ({ id: randomUUID(), show_people: false, show_title: true, show_phone: false, show_email: false, togo_people: false, togo_call: false, togo_text: false, togo_email: false, created_at: now(), updated_at: now() }),
+    people: () => ({ id: randomUUID(), sort: 0, first_name: "", last_name: "", title: "", phone: "", mobile: "", email: "", suite: "", show: true, created_at: now(), updated_at: now() }),
     layout_images: () => ({ id: randomUUID(), name: "", created_at: now(), created_by: null }),
     menus: () => ({ id: randomUUID(), customer_edit: true, spec: { lists: [] }, content: { lists: {} }, rev: 0, created_at: now(), updated_at: now(), updated_by: null }),
     sample_links: () => ({ days: 30, property_id: null, turned_off_at: null, opens: 0, last_open_at: null }),
@@ -303,7 +303,7 @@ export function createFake() {
     if (table === "screens" && row.touch_idle_s != null && !(row.touch_idle_s >= 15 && row.touch_idle_s <= 300)) return "new row violates check constraint \"screens_touch_idle_range\"";
     if (table === "tenants" && !String(row.name || "").trim()) return "new row violates check constraint \"tenants_name_check\"";
     if (table === "people" && !String(row.first_name || "").trim() && !String(row.last_name || "").trim()) return "new row violates check constraint \"people_named\"";
-    if (table === "people" && [["first_name", 60], ["last_name", 60], ["title", 80], ["phone", 40], ["email", 120], ["suite", 16]].some(([f, n]) => String(row[f] ?? "").length > n)) return "new row violates check constraint \"people_check\"";
+    if (table === "people" && [["first_name", 60], ["last_name", 60], ["title", 80], ["phone", 40], ["mobile", 40], ["email", 120], ["suite", 16]].some(([f, n]) => String(row[f] ?? "").length > n)) return "new row violates check constraint \"people_check\"";
     // 19-mail.sql: one row, and only sealed passwords
     if (table === "mail_settings" && (row.id !== true || !String(row.password_enc || "").startsWith("v1:"))) return "new row violates check constraint \"mail_settings_check\"";
     return null;
@@ -372,6 +372,7 @@ export function createFake() {
         if (!who.service && who.profile?.role !== "platform_admin") {
           if (table === "properties" && body.org_id && body.org_id !== r.org_id) return err(400, "Only 1Point admins can move a building to another owner");
           if (table === "directories" && ((body.slug && body.slug !== r.slug) || (body.property_id && body.property_id !== r.property_id))) return err(400, "Only 1Point admins can move or rename a directory");
+          if (table === "directories" && ((body.togo_people !== undefined && !!body.togo_people !== !!r.togo_people) || (body.togo_people_note !== undefined && body.togo_people_note !== (r.togo_people_note || "")))) return err(403, "Only WayTuGo switches people on phones on or off.");   // 62
           if (table === "companies" && ((body.name !== undefined && body.name !== r.name) || (body.property_id && body.property_id !== r.property_id))) return err(400, "A company takes its name from the tenant list: rename the tenant instead");
         }
         const bad = checkRow(table, { ...r, ...body }, r); if (bad) return err(409, bad);
@@ -428,10 +429,12 @@ export function createFake() {
   const MAX_ROWS = 1000;
   const addDays = (day, n) => new Date(Date.parse(day + "T12:00:00Z") + n * 86400_000).toISOString().slice(0, 10);
   // Functions signed-in users may call (they check access themselves); the rest are server-only
-  const USER_FUNCS = new Set(["set_screen_sizes", "togo_scan_count", "togo_replace_code", "menu_scan_count", "menu_save", "menu_restore", "menu_switch"]);
+  const USER_FUNCS = new Set(["set_screen_sizes", "togo_scan_count", "togo_replace_code", "togo_people_set", "menu_scan_count", "menu_save", "menu_restore", "menu_switch"]);
   // 58-viewer-tv.sql viewer_tv_tidy: a code unused for 10 minutes, a pairing 2 hours after its last change; old wrong tries
   const tvStale = (x) => (!x.paired_at && Date.parse(x.created_at) < Date.now() - 6e5) || (x.paired_at && Date.parse(x.changed_at) < Date.now() - 72e5);
   const tvTidy = () => { T.viewer_tv = T.viewer_tv.filter((x) => !tvStale(x)); T.viewer_tv_tries = T.viewer_tv_tries.filter((x) => Date.parse(x.at) > Date.now() - 6e5); };
+  let togoTries = [];
+  const togoShown = (cid) => order(T.people.filter((x) => x.company_id === cid && x.show && (String(x.first_name || "").trim() || String(x.last_name || "").trim())), "sort,last_name,first_name");
   const FUNCS = {
     // Mirror of 18-sizes.sql and 22-widget-sizes.sql (SIZE_RANGES, exported below)
     set_screen_sizes({ p_screen, p_sizes = {} }, who) {
@@ -575,11 +578,41 @@ export function createFake() {
       const row = T.togo_scans.find((x) => x.directory_id === d.id && x.day === day);
       if (row) row.scans++; else T.togo_scans.push({ directory_id: d.id, day, scans: 1 });
       return {
-        dir: { title: d.title, subtitle: d.subtitle, footer_override: d.footer_override, amenities_enabled: d.amenities_enabled },
+        dir: { title: d.title, subtitle: d.subtitle, footer_override: d.footer_override, amenities_enabled: d.amenities_enabled, cards: !!d.togo_people },
         prop: { name: p.name, address: p.address, logo: p.logo, logo_replaces_name: p.logo_replaces_name, company_logo: p.company_logo, logo_swap: p.logo_swap,
           managed_by: p.managed_by, leased_by: p.leased_by, footer: p.footer, place_lists: p.place_lists || [] },
-        tenants: order(T.tenants.filter((t) => t.directory_id === d.id), "sort,name").map(({ name, suite, note }) => ({ name, suite, note })),
+        tenants: order(T.tenants.filter((t) => t.directory_id === d.id), "sort,name").map(({ name, suite, note, company_id }) => {
+          const co = T.companies.find((c) => c.id === company_id), n = co ? togoShown(co.id).length : 0;
+          return { name, suite, note, ...(d.togo_people && co?.togo_people && n ? { c: co.id, shown: n } : {}) };
+        }),
       };
+    },
+    // 62-people-to-go.sql
+    togo_people_set({ p_directory, p_on, p_note }, who) {
+      if (!(who.service || who.profile?.role === "platform_admin")) throw Object.assign(new Error("Only WayTuGo switches people on phones on or off."), { status: 403 });
+      const d = T.directories.find((x) => x.id === p_directory);
+      if (!d) throw Object.assign(new Error("That directory doesn't exist."), { status: 403 });
+      const note = String(p_note || "").trim().slice(0, 200);
+      if (p_on && !note) throw Object.assign(new Error('Note the permission on file (e.g. "Form signed 11/25, Jane Smith").'), { status: 400 });
+      Object.assign(d, { togo_people: !!p_on, togo_people_note: note, togo_people_at: now(), togo_people_by: who.uid || null });
+      T.audit_log.push({ ...defaults.audit_log(), user_id: who.uid || null, action: "togo_people", entity: "directory", entity_id: d.id, detail: { on: !!p_on, note } });
+      return { on: d.togo_people, note: d.togo_people_note, at: d.togo_people_at };
+    },
+    togo_card({ p_code, p_company, p_fp }) {
+      const d = T.directories.find((x) => x.togo_code === String(p_code || "").toUpperCase());
+      if (!d || !d.togo_enabled || !d.togo_people) return { missing: true };
+      const fp = String(p_fp || "").slice(0, 80), t0 = Date.now();
+      togoTries = togoTries.filter((x) => x.at > t0 - 3600_000);
+      if (!fp || togoTries.filter((x) => x.fp === fp && x.at > t0 - 600_000).length >= 40 || togoTries.filter((x) => x.dir === d.id).length >= 600) return { error: "busy" };
+      togoTries.push({ fp, dir: d.id, at: t0 });
+      const co = T.companies.find((c) => c.id === p_company && c.togo_people && T.tenants.some((t) => t.directory_id === d.id && t.company_id === c.id));
+      if (!co) return { people: [] };
+      const digits = (v) => String(v || "").replace(/[^0-9]/g, "").length;
+      const prop = T.properties.find((x) => x.id === d.property_id);
+      return { company: co.name, building: (prop?.name || "").trim() || d.title, people: togoShown(co.id).map((x) => Object.fromEntries(Object.entries({
+        name: `${x.first_name} ${x.last_name}`.trim(), first: String(x.first_name || "").trim() || null, title: co.show_title && String(x.title || "").trim() ? x.title : null, suite: String(x.suite || "").trim() || null,
+        call: co.togo_call && digits(x.phone) >= 7 ? String(x.phone || "").trim() : null, text: co.togo_text && digits(x.mobile) >= 10 ? String(x.mobile || "").trim() : null,
+        email: co.togo_email && /^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(x.email) ? String(x.email || "").trim() : null }).filter(([, v]) => v != null))) };
     },
     togo_scan_count({ p_directory }, who) {
       const me = who.profile;

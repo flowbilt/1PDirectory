@@ -2726,6 +2726,80 @@ try {
     await sb(`directories?id=eq.${dir}`, { method: "DELETE", headers: SVC }); await sb(`properties?id=eq.${demo}`, { method: "DELETE", headers: SVC });
   });
 
+  await check("V9: people on phones, signed in: the customer's editor says it's a premium; as 1Point, the premium switch needs a note and saves; as the account's admin, a company's people go on phones (not touch) with Call, Text and Email and a mobile number, and the summary says what goes where; on a phone, the company card lists them, Text asks the visitor's name and opens a text naming them and whom they've come to see", async () => {
+    const { data: barber } = await sb("organizations?name=eq.Barber%20Companies&select=id");
+    const { data: props } = await sb(`properties?org_id=eq.${barber[0].id}&select=id,name`);
+    const { data: dirs } = await sb(`directories?select=id,property_id,title,togo_code&property_id=in.(${props.map((p) => p.id).join(",")})`);
+    const { data: tens } = await sb(`tenants?select=id,directory_id,name&order=sort.asc`);
+    const d = dirs.find((x) => tens.some((t) => t.directory_id === x.id)), t0 = tens.find((t) => t.directory_id === d.id), prop = props.find((p) => p.id === d.property_id);
+    await sb(`directories?id=eq.${d.id}`, { method: "PATCH", body: JSON.stringify({ togo_enabled: true }) });
+    // as the account's admin: a premium they can't switch
+    const o = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
+    const errs = []; o.on("pageerror", (e) => errs.push(String(e))); o.on("dialog", (x) => x.accept());
+    await signIn(o, "leighann@barber.test", "owner-pass");
+    await o.goto(`${B}/edit.html?d=${d.id}`); await o.waitForTimeout(2500);
+    assert((await o.textContent("#togo-people")).includes("WayTuGo premium") && await o.locator("#tp-on").count() === 0, "the customer sees it's a premium");
+    // as 1Point: the switch needs a note, then saves at once
+    await boss.goto(`${B}/edit.html?d=${d.id}`); await boss.waitForTimeout(2500);
+    await boss.check("#tp-on"); await boss.click("#tp-save"); await boss.waitForTimeout(500);
+    assert(!(await sb(`directories?id=eq.${d.id}&select=togo_people`)).data[0].togo_people, "not without a note");
+    await boss.fill("#tp-note", "Form signed 11/25, V9 test"); await boss.click("#tp-save"); await boss.waitForTimeout(1000);
+    const after = (await sb(`directories?id=eq.${d.id}&select=togo_people,togo_people_note,togo_people_at`)).data[0];
+    assert(after.togo_people && after.togo_people_note === "Form signed 11/25, V9 test" && after.togo_people_at, JSON.stringify(after));
+    await shot(boss, "v9-premium");
+    // as the admin: In the company's People, on phones with Call, Text and Email, a person with a mobile
+    await o.reload(); await o.waitForTimeout(2500);
+    const row = o.locator(`#tenant-rows .tenant-row[data-id="${t0.id}"]`);
+    await row.locator(".people-btn").click(); await o.waitForTimeout(300);
+    const box = o.locator(".people-box:not(.same)").first();
+    assert((await box.textContent()).includes("people on phones (Directory to Go)"), "the phone switch");
+    await box.locator(".p-togo").check(); await box.locator(".pt-call").check(); await box.locator(".pt-text").check(); await box.locator(".pt-email").check();
+    await box.locator('[data-pact="add"]').click(); await o.waitForTimeout(200);
+    const per = box.locator(".person").last();
+    await per.locator(".p-first_name").fill("Jane"); await per.locator(".p-last_name").fill("Vnine");
+    await per.locator(".p-phone").fill("(205) 555-0100"); await per.locator(".p-mobile").fill("205-555-0199"); await per.locator(".p-email").fill("jane@inrel.test");
+    await per.locator(".p-email").blur(); await box.locator(".pt-email").uncheck(); await box.locator(".pt-email").check(); await o.waitForTimeout(300);
+    const where = await o.locator(".people-box:not(.same) .where").first().textContent();
+    assert(where.includes("On the lobby screen") && /On phones: \d+ (person|people), with Call \(\d+\), Text \(1\), Email \(\d+\)/.test(where), where);
+    await shot(o, "v9-editor-people");
+    await o.click("#save"); await o.waitForTimeout(2500);
+    const { data: [co] } = await sb(`companies?name=eq.${encodeURIComponent(t0.name)}&property_id=eq.${prop.id}&select=id,togo_people,togo_call,togo_text,togo_email,show_people`);
+    assert(co.togo_people && co.togo_call && co.togo_text && co.togo_email, JSON.stringify(co));
+    const { data: [jane] } = await sb(`people?company_id=eq.${co.id}&first_name=eq.Jane&last_name=eq.Vnine&select=id,mobile`);
+    assert(jane?.mobile === "205-555-0199", "the mobile saved");
+    assert(!errs.length, errs.join(" | ")); await o.close();
+    // on a phone: the card, the people, Text asks the name, then a text naming the visitor and whom they've come to see
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const ph = await ctx.newPage(); const perrs = []; ph.on("pageerror", (e) => perrs.push(String(e)));
+    const opened = []; ph.on("console", (m) => opened.push(m.text())); ph.on("request", (r) => opened.push(r.url()));
+    await ph.goto(`${B}/d/${d.togo_code}`); await ph.waitForTimeout(800);
+    assert(!(await ph.content()).includes("205-555-0199") && !(await ph.content()).includes("jane@inrel.test"), "no details in the page");
+    await ph.locator(`button.tenant`, { hasText: t0.name }).tap(); await ph.waitForTimeout(800);
+    assert(await ph.isVisible("#sheet") && (await ph.textContent("#panel")).includes("Jane Vnine"), `the card: ${await ph.textContent("#panel")} / ${perrs.join(" ")} / ${(await ph.content()).match(/<ul class="tenants">.{0,300}/)?.[0]}`);
+    await shot(ph, "v9-phone-card");
+    const jRow = ph.locator(".person", { hasText: "Jane Vnine" });
+    assert(await jRow.locator('[data-a="call"]').count() && await jRow.locator('[data-a="email"]').count(), "Call and Send an email");
+    await jRow.locator('[data-a="text"]').tap(); await ph.waitForTimeout(300);
+    assert((await ph.textContent("#panel")).includes("Text Jane Vnine now?"), "asks first");
+    await ph.locator('[data-go="text"]').tap(); await ph.waitForTimeout(200);
+    assert(await ph.isVisible("#v-err"), "a name is needed");
+    await ph.fill("#v-name", "John Doe"); await ph.fill("#v-co", "Acme Co");
+    await shot(ph, "v9-phone-ask");
+    // (the sms: link can't open here: the name is kept on the phone, and where it went is caught if the browser says)
+    await ph.locator('[data-go="text"]').tap(); await ph.waitForTimeout(400);
+    const href = await ph.evaluate(() => sessionStorage.getItem("wtg-visitor"));
+    assert(href && JSON.parse(href).name === "John Doe" && JSON.parse(href).co === "Acme Co", `the name kept on the phone: ${href}`);
+    await ph.waitForTimeout(500);
+    const sms = opened.find((x) => x.startsWith("sms:") || x.includes("sms:"));
+    if (sms) assert(decodeURIComponent(sms).includes("Hi Jane, this is John Doe from Acme Co. I'm in the lobby at"), sms);
+    assert(!perrs.length, perrs.join(" | "));
+    await ctx.close();
+    // tidy
+    await sb(`people?id=eq.${jane.id}`, { method: "DELETE" });
+    await sb(`companies?id=eq.${co.id}`, { method: "PATCH", body: JSON.stringify({ togo_people: false, togo_call: false, togo_text: false, togo_email: false }) });
+    await sb(`directories?id=eq.${d.id}`, { method: "PATCH", body: JSON.stringify({ togo_people: false, togo_people_note: "", togo_enabled: false }) });
+  });
+
   await check("V5e: a page loaded off screen (hidden, as an app loading it ahead of a tap) is a background load until it's seen, then a visit like any other; in the console, background loads apart, quick exits marked, and every step after Stayed 3 s or more counted among those who stayed", async () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await ctx.addInitScript(() => { let hidden = true; window.__show = () => { hidden = false; document.dispatchEvent(new Event("visibilitychange")); };

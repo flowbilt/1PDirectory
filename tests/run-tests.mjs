@@ -4363,6 +4363,77 @@ test("V8a: a 1Point admin becomes an account's Editor with the account and build
   fake.T.profile_properties = fake.T.profile_properties.filter((x) => x.user_id !== theirs.user_id); fake.T.profiles = fake.T.profiles.filter((x) => x.user_id !== theirs.user_id);
 });
 
+test("V9: people on Directory to Go: 1Point's premium switch (with a note) per directory; the owner shows a company's people on phones apart from touch screens, with Call, Text and Email; the page marks cards without anyone's details; a card gives one company's people with only the actions allowed (no extension called, no text without a mobile); a phone opening many cards is slowed; the arrival message names the visitor and whom they've come to see", async () => {
+  const admin = await login("scot@1pointusa.com", "admin-pass"), owner = await login("leighann@barber.test", "owner-pass");
+  const api = async (t, path, opts = {}) => { const x = await fake.handle(new Request(`${SB}/rest/v1/${path}`, { method: opts.method || "GET", headers: { apikey: ANON_KEY, Authorization: `Bearer ${t}`, "Content-Type": "application/json", Prefer: opts.prefer || "" }, body: opts.body ? JSON.stringify(opts.body) : undefined })); return { status: x.status, d: x.status === 204 ? null : await x.json().catch(() => null) }; };
+  const barber = fake.T.organizations.find((o) => o.name === "Barber Companies").id;
+  const prop = { ...fake.defaults?.properties?.() , id: crypto.randomUUID(), org_id: barber, name: "Inverness 40", place_lists: [], managed_by: {}, leased_by: {}, footer: "" }; fake.T.properties.push(prop);
+  const dir = { id: crypto.randomUUID(), property_id: prop.id, slug: "v9-inverness", title: "Lobby", subtitle: "", footer_override: null, togo_enabled: true, togo_code: "VKNE23", togo_people: false, togo_people_note: "", amenities_enabled: false, updated_at: new Date().toISOString() };
+  fake.T.directories.push(dir);
+  const co = { id: crypto.randomUUID(), property_id: prop.id, name: "In-Rel", show_people: false, show_title: true, show_phone: false, show_email: false, togo_people: false, togo_call: false, togo_text: false, togo_email: false };
+  fake.T.companies.push(co);
+  fake.T.tenants.push({ id: crypto.randomUUID(), directory_id: dir.id, sort: 0, name: "In-Rel", suite: "300", arrow: "", note: "", company_id: co.id });
+  const P = (o) => ({ id: crypto.randomUUID(), company_id: co.id, sort: 0, first_name: "", last_name: "", title: "", phone: "", mobile: "", email: "", suite: "", show: true, ...o });
+  fake.T.people.push(P({ sort: 0, first_name: "Jane", last_name: "Smith", title: "Office Manager", phone: "(205) 555-0100", mobile: "205-555-0199", email: "jane@inrel.test" }),
+    P({ sort: 1, first_name: "Sam", last_name: "Jones", phone: "x204" }), P({ sort: 2, first_name: "Pat", last_name: "Hidden", phone: "2055550123", show: false }));
+  const page = async () => (await togo(req("/d/VKNE23"))).text();
+  const card = (c, headers = { "x-forwarded-for": "203.0.113.9" }) => togo(req("/d/VKNE23/card", { method: "POST", body: { c }, headers }));
+  try {
+    // off: the list as before, no cards
+    let html = await page();
+    assert.ok(html.includes("In-Rel") && !html.includes('class="tenant" data-i') && !html.includes('id="sheet"'));
+    assert.equal((await card(co.id)).status, 404);
+    // only 1Point switches the premium, and only with a note
+    assert.ok((await api(owner, `directories?id=eq.${dir.id}`, { method: "PATCH", prefer: "return=minimal", body: { togo_people: true } })).status >= 400);
+    assert.ok((await api(owner, "rpc/togo_people_set", { method: "POST", body: { p_directory: dir.id, p_on: true, p_note: "mine" } })).status >= 400);
+    assert.ok((await api(admin, "rpc/togo_people_set", { method: "POST", body: { p_directory: dir.id, p_on: true, p_note: " " } })).status >= 400, "a note is needed");
+    let r = await api(admin, "rpc/togo_people_set", { method: "POST", body: { p_directory: dir.id, p_on: true, p_note: "Form signed 11/25, Test" } });
+    assert.equal(r.status, 200, JSON.stringify(r)); assert.equal(dir.togo_people, true);
+    assert.ok(fake.T.audit_log.some((a) => a.action === "togo_people" && a.entity_id === dir.id));
+    // premium on, company off: cards with no people
+    html = await page();
+    assert.ok(html.includes('class="tenant" data-i="0"') && !html.includes("people ›"));
+    assert.deepEqual((await (await card(co.id)).json()).people, []);
+    // the owner shows In-Rel's people on phones (touch stays off), with Call, Text and Email
+    r = await api(owner, `companies?id=eq.${co.id}`, { method: "PATCH", prefer: "return=minimal", body: { togo_people: true, togo_call: true, togo_text: true, togo_email: true } });
+    assert.ok(r.status < 300, JSON.stringify(r));
+    assert.equal(co.show_people, false, "touch screens unchanged");
+    html = await page();
+    assert.ok(html.includes("2 people ›") && !html.includes("555") && !html.includes("jane@inrel") && !html.includes("Smith"), "the page marks the card, with nobody's details");
+    let res = await card(co.id); const c1 = await res.json();
+    assert.equal(res.status, 200); assert.equal(res.headers.get("Cache-Control"), "no-store");
+    assert.deepEqual(c1, { company: "In-Rel", building: "Inverness 40", people: [
+      { name: "Jane Smith", first: "Jane", title: "Office Manager", call: "(205) 555-0100", text: "205-555-0199", email: "jane@inrel.test" },
+      { name: "Sam Jones", first: "Sam" }] }, "Sam's extension isn't called; Pat isn't ticked Show");
+    // only what's ticked
+    co.togo_text = false; co.show_title = false;
+    assert.deepEqual((await (await card(co.id)).json()).people[0], { name: "Jane Smith", first: "Jane", call: "(205) 555-0100", email: "jane@inrel.test" });
+    co.togo_text = true; co.show_title = true;
+    // wrong method, a bad id, another company
+    assert.equal((await togo(req("/d/VKNE23/card"))).status, 405);
+    assert.equal((await card("not-a-uuid")).status, 400);
+    assert.deepEqual((await (await card(crypto.randomUUID())).json()).people, []);
+    // one phone opening many cards is slowed; another isn't
+    for (let i = 0; i < 40; i++) await card(co.id, { "x-forwarded-for": "198.51.100.7" });
+    assert.equal((await card(co.id, { "x-forwarded-for": "198.51.100.7" })).status, 429);
+    assert.equal((await card(co.id, { "x-forwarded-for": "198.51.100.8" })).status, 200);
+    // the arrival message; the page's script has it, asks first, and keeps the name on the phone
+    const { arrival } = await import("../netlify/functions/togo.mjs");
+    assert.deepEqual(arrival({ visitor: "John Doe", company: "Acme Co", first: "Jane", name: "Jane Smith", building: "Inverness 40" }),
+      { text: "Hi Jane, this is John Doe from Acme Co. I'm in the lobby at Inverness 40 to see you.", subject: "John Doe (Acme Co) has arrived to see Jane Smith \u2013 Inverness 40 lobby" });
+    assert.equal(arrival({ visitor: "John Doe", first: "", name: "Front Desk", building: "Inverness 40" }).text, "Hi, this is John Doe. I'm in the lobby at Inverness 40 to see you.");
+    for (const code of html.match(/<script>[\s\S]*?<\/script>/g)) new Function(code.replace(/<\/?script>/g, ""));   // every script on the page is valid
+    assert.ok(html.includes("now?") && html.includes("sessionStorage") && html.includes('"sms:"') && html.includes('"mailto:"') && html.includes('"tel:"') && html.includes("Send an email"));
+    // the editor: the switches, the mobile number, the summary, 1Point's premium
+    const ejs = readFileSync(new URL("../public/edit.js", import.meta.url), "utf8");
+    for (const w of ['["mobile", "Mobile (for texts)", 40]', 'class="p-togo"', "function whereSummary(b)", "rpc/togo_people_set", "On the lobby screen", "On phones:"]) assert.ok(ejs.includes(w), w);
+  } finally {
+    fake.T.people = fake.T.people.filter((x) => x.company_id !== co.id); fake.T.companies = fake.T.companies.filter((x) => x.id !== co.id);
+    fake.T.tenants = fake.T.tenants.filter((x) => x.directory_id !== dir.id); fake.T.directories = fake.T.directories.filter((x) => x.id !== dir.id);
+    fake.T.properties = fake.T.properties.filter((x) => x.id !== prop.id);
+  }
+});
+
 test("V5e: background loads and quick exits: the page's first script counts a load off screen (hidden or prerendered) and when it's seen; the console leaves background loads out and counts the steps among visitors who stayed 3 seconds or more", async () => {
   const html = readFileSync(new URL("../public/viewer.html", import.meta.url), "utf8"), con = readFileSync(new URL("../public/console-viewer.js", import.meta.url), "utf8");
   assert.ok(html.includes('document.visibilityState === "visible" && !document.prerendering') && html.includes("s.ev.viewer_loaded_unseen = (s.ev.viewer_loaded_unseen || 0) + 1") && html.includes('document.addEventListener("prerenderingchange", seenNow)'));
