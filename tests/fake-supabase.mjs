@@ -391,6 +391,7 @@ export function createFake() {
         if (table === "tenants") { linkTenant(r, before); touchDir(r.directory_id, who.uid); }
         if (table === "people") touchCompany(r.company_id, who.uid);
         if (table === "profiles" && before.org_id !== r.org_id) T.profile_properties = T.profile_properties.filter((x) => x.user_id !== r.user_id);   // 60
+        if (table === "properties" && before.org_id !== r.org_id) T.profile_properties = T.profile_properties.filter((x) => x.property_id !== r.id || profileOf(x.user_id)?.org_id === r.org_id);   // 61
         if (table === "companies" && ["show_people", "show_title", "show_phone", "show_email", "name"].some((k) => before[k] !== r[k])) touchCompany(r.id, who.uid);
       });
       return wantRows ? out(rows.map((r) => ({ ...r }))) : out(undefined, 204);

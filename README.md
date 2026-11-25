@@ -1068,6 +1068,14 @@ through waytugo.com's own inquiry form.
   **Account** choice (moving clears the list, then asks for their buildings), building checkboxes in **Invite
   someone**. A limited login: only the **Buildings** tab (no Screens, People or Menus), "· N buildings" in the header,
   no screen counts; the directory editor without per-screen sizes or screen status.
+- **V8a** (DP-15, 2026-11-25; Scot: sales demos the directory editor in a demo account, and "when customers sign
+  proposals" the demo building moves to the customer): **moving a building to another account**
+  (`supabase/61-move-building.sql`). 1Point already moved a building with its **Account** choice in Buildings (only
+  1Point may); everything in its directories goes with it (tenants, companies, people, logos, contacts, places,
+  drive times, the web address and To-go code). The new trigger `properties_moved` removes the building from the old
+  account's people's building lists. Before the move, the console says what goes with it, which screens keep showing
+  it (point a demo screen at a sample afterwards) and who is left with no buildings. Making a 1Point admin an Editor
+  or Account admin now opens a window with an **Account** list and the **Buildings** choice, instead of a typed answer.
 
 ### Light and Dark directories (DP-14, D2)
 

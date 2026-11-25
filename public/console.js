@@ -238,6 +238,26 @@
     if (!(lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180)) throw new Error("The weather location is a latitude and longitude, like 33.3449, -86.8236.");
     return { lat, lon };
   }
+  // V8a (61-move-building.sql): moving a building to another account (a sales demo becoming the customer's). Everything
+  // in its directories goes with it; say what, which screens keep showing it, and whose access ends.
+  async function confirmMove(p, toId) {
+    const from = org(p.org_id)?.name || "its account", to = org(toId)?.name || "the new account";
+    const dirs = S.dirs.filter((d) => d.property_id === p.id);
+    const screens = S.screens.filter((s) => dirs.some((d) => d.id === s.directory_id) || (s.layout_id && s.property_id === p.id));
+    let people = [];
+    try { people = (await Auth.api("/api/users")).users.filter((u) => u.org_id === p.org_id && u.role !== "platform_admin"); } catch { /* the message just says less */ }
+    const stranded = people.filter((u) => Array.isArray(u.buildings) && u.buildings.length && u.buildings.every((b) => b === p.id));
+    const lines = [
+      `Move ${p.name} from ${from} to ${to}?`,
+      "",
+      `Its ${dirs.length} director${dirs.length === 1 ? "y goes" : "ies go"} with it: tenants, companies, people, logos, photo, contacts, places and drive times. Its web address and To-go QR code stay the same.`,
+      screens.length ? `These screens keep showing it, now as ${to}'s: ${screens.map((s) => s.name).join(", ")}. Point any demo screen at a sample afterwards.` : "No screen shows it yet.",
+      people.length ? `${from}'s ${people.length} ${people.length === 1 ? "person loses" : "people lose"} access to it.` : "",
+      stranded.length ? `${stranded.map((u) => u.full_name || u.email).join(", ")} had only this building and will have none: choose theirs in People afterwards.` : "",
+      `${to}'s people with all buildings see it at once; give anyone limited to buildings access in People.`,
+    ].filter((x, i) => x || i === 1);
+    return confirm(lines.join("\n"));
+  }
   function buildingDialog(p) {
     const isNew = !p;
     openDialog({
@@ -253,6 +273,7 @@
         if (!body.name) throw new Error("Enter the building name.");
         // E2f (DP-13): the weather location and time zone, here as in the directory editor (a layout-only building has no directory)
         Object.assign(body, readLoc($("b-loc").value));
+        if (!isNew && body.org_id !== p.org_id && !(await confirmMove(p, body.org_id))) throw new Error("Not moved. Change the Account back to save other changes.");
         if (isNew) await Auth.db("properties", { method: "POST", body, prefer: "return=minimal" });
         else await Auth.db(`properties?id=eq.${p.id}`, { method: "PATCH", body, prefer: "return=minimal" });
         toast(isNew ? "Building added. Now add its directories." : "Saved.");
@@ -344,6 +365,27 @@
       },
     });
   }
+  function joinAccount(u, role) {
+    openDialog({
+      title: `${u.full_name || u.email}: ${roleName(role)}`,
+      ok: `Make ${roleName(role)}`,
+      body: `${field("j-org", "Account", `<select id="j-org"><option value="">Choose the account…</option>${orgOptions()}</select>`, "They stop being a 1Point admin and see only this account.")}
+        <div id="j-buildings"></div>`,
+      afterOpen() {
+        const draw = () => { $("j-buildings").innerHTML = $("j-org").value ? buildingsPicker($("j-org").value, null) : ""; pickerWire(); };
+        $("j-org").addEventListener("change", draw); draw();
+      },
+      async save() {
+        const org_id = $("j-org").value;
+        if (!org_id) throw new Error("Choose the account.");
+        const buildings = pickerValue();
+        if (Array.isArray(buildings) && !buildings.length) throw new Error("Tick at least one building, or choose All buildings.");
+        await Auth.api("/api/users", { method: "PATCH", body: { user_id: u.user_id, role, org_id, buildings } });
+        toast(`${u.email} is now ${roleName(role)} in ${org(org_id)?.name || "the account"}.`);
+        renderPeople();
+      },
+    });
+  }
   $("people-rows").addEventListener("click", async (e) => {
     const bb = e.target.closest("[data-buildings]");
     if (bb) { const u = S.people.find((x) => x.user_id === bb.dataset.buildings); if (u) editBuildings(u); return; }
@@ -370,13 +412,9 @@
     }
     const sel = e.target.closest("[data-role]"); if (!sel) return;
     const u = S.people.find((x) => x.user_id === sel.dataset.role);
-    let org_id;
-    if (S.admin && sel.value !== "platform_admin" && !u.org_id) {
-      const name = prompt(`Which account should ${u.email} belong to?\n${S.orgs.map((o) => o.name).join("\n")}`);
-      org_id = S.orgs.find((o) => o.name.toLowerCase() === String(name || "").trim().toLowerCase())?.id;
-      if (!org_id) { toast("No matching account. Role not changed.", true); sel.value = u.role; return; }
-    }
-    try { await Auth.api("/api/users", { method: "PATCH", body: { user_id: u.user_id, role: sel.value, org_id } }); toast(`${u.email} is now ${roleName(sel.value)}.`); renderPeople(); }
+    // V8a: a 1Point admin becoming an account's Editor or Account admin: choose the account (and buildings) from lists
+    if (S.admin && sel.value !== "platform_admin" && !u.org_id) { const role = sel.value; sel.value = u.role; joinAccount(u, role); return; }
+    try { await Auth.api("/api/users", { method: "PATCH", body: { user_id: u.user_id, role: sel.value } }); toast(`${u.email} is now ${roleName(sel.value)}.`); renderPeople(); }
     catch (ex) { toast(ex.message, true); sel.value = u.role; }
   });
 

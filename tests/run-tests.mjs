@@ -4308,6 +4308,61 @@ test("V8: buildings per person: invited limited to chosen buildings (each in the
   fake.T.tenants = fake.T.tenants.filter((t) => t.name !== "PM Test Tenant");
 });
 
+test("V8a: a 1Point admin becomes an account's Editor with the account and buildings chosen in one step (a building from another account refused); a building moved to another account takes its directories, tenants and screens, and its old account's people lose it from their lists (others' lists untouched); only 1Point moves one", async () => {
+  const admin = await login("scot@1pointusa.com", "admin-pass"), owner = await login("leighann@barber.test", "owner-pass");
+  const barber = fake.T.organizations.find((o) => o.name === "Barber Companies").id, other = fake.T.organizations.find((o) => o.name === "Other Owner LLC").id;
+  const call = (t, method, body) => users(req("/api/users", { method, token: t, body }));
+  const rest = async (t, path, opts = {}) => { const x = await fake.handle(new Request(`${SB}/rest/v1/${path}`, { method: opts.method || "GET", headers: { apikey: ANON_KEY, Authorization: `Bearer ${t}`, "Content-Type": "application/json", Prefer: opts.prefer || "" }, body: opts.body ? JSON.stringify(opts.body) : undefined })); return { status: x.status, d: x.status === 204 ? null : await x.json().catch(() => null) }; };
+  // a demo building in Barber (standing in for the demo account), with a directory, a tenant and a screen
+  const demo = { id: crypto.randomUUID(), org_id: barber, name: "V8a Demo Building", timezone: "America/Chicago" }; fake.T.properties.push(demo);
+  const dir = { id: crypto.randomUUID(), property_id: demo.id, slug: "v8a-demo", title: "V8a Demo" }; fake.T.directories.push(dir);
+  fake.T.tenants.push({ id: crypto.randomUUID(), directory_id: dir.id, sort: 0, name: "V8a Tenant", suite: "1" });
+  fake.T.screens.push({ id: crypto.randomUUID(), directory_id: dir.id, key: "v8a-screen", name: "V8a Screen" });
+  const keep = fake.T.properties.find((p) => p.org_id === barber && p.id !== demo.id), otherProp = fake.T.properties.find((p) => p.org_id === other);
+  // a 1Point admin is made a Barber Editor, limited to the demo building and one other, in one change
+  let r = await call(admin, "POST", { action: "invite", email: "rep@1pointusa.test", full_name: "Sales Rep", role: "platform_admin" });
+  assert.equal(r.status, 201, await r.clone().text());
+  const rep = fake.T.profiles.find((x) => x.email === "rep@1pointusa.test");
+  assert.equal((await call(admin, "PATCH", { user_id: rep.user_id, role: "org_editor", org_id: barber, buildings: [otherProp.id] })).status, 400, "a building from another account");
+  assert.equal(fake.T.profiles.find((x) => x.user_id === rep.user_id).role, "platform_admin", "nothing changed");
+  r = await call(admin, "PATCH", { user_id: rep.user_id, role: "org_editor", org_id: barber, buildings: [demo.id, keep.id] });
+  assert.equal(r.status, 200, await r.clone().text());
+  let me = fake.T.profiles.find((x) => x.user_id === rep.user_id);
+  assert.ok(me.role === "org_editor" && me.org_id === barber && me.all_buildings === false);
+  assert.deepEqual(fake.T.profile_properties.filter((x) => x.user_id === rep.user_id).map((x) => x.property_id).sort(), [demo.id, keep.id].sort());
+  fake.users.get(rep.user_id).password = "rep-pass";
+  const repT = await login("rep@1pointusa.test", "rep-pass");
+  assert.ok((await rest(repT, "properties?select=id")).d.some((x) => x.id === demo.id));
+  // a second rep limited to the demo building only; a person in the other account limited to their own building
+  r = await call(owner, "POST", { action: "invite", email: "rep2@barber.test", role: "org_editor", buildings: [demo.id] }); assert.equal(r.status, 201);
+  const rep2 = fake.T.profiles.find((x) => x.email === "rep2@barber.test");
+  const theirs = { user_id: crypto.randomUUID(), email: "v8a-other@other.test", role: "org_editor", org_id: other, all_buildings: false };
+  fake.T.profiles.push(theirs); fake.T.profile_properties.push({ user_id: theirs.user_id, property_id: otherProp.id });
+  // the account admin can't move it; 1Point can
+  assert.ok((await rest(owner, `properties?id=eq.${demo.id}`, { method: "PATCH", prefer: "return=minimal", body: { org_id: other } })).status >= 400);
+  assert.equal(fake.T.properties.find((p) => p.id === demo.id).org_id, barber);
+  r = await rest(admin, `properties?id=eq.${demo.id}`, { method: "PATCH", prefer: "return=minimal", body: { org_id: other } });
+  assert.ok(r.status < 300, JSON.stringify(r));
+  // its directory, tenant and screen went with it; the old account's lists lost it; the others' untouched
+  assert.ok(!fake.T.profile_properties.some((x) => x.property_id === demo.id), "no leftover entries");
+  assert.deepEqual(fake.T.profile_properties.filter((x) => x.user_id === rep.user_id).map((x) => x.property_id), [keep.id]);
+  assert.equal(fake.T.profile_properties.filter((x) => x.user_id === rep2.user_id).length, 0, "the rep with only that building has none");
+  assert.ok(fake.T.profile_properties.some((x) => x.user_id === theirs.user_id && x.property_id === otherProp.id));
+  assert.deepEqual((await rest(repT, "properties?select=id")).d.map((x) => x.id), [keep.id]);
+  assert.equal((await rest(repT, `tenants?directory_id=eq.${dir.id}&select=id`)).d.length, 0);
+  assert.equal((await rest(owner, `properties?id=eq.${demo.id}&select=id`)).d.length, 0, "Barber's admin no longer sees it");
+  // the pages: a window with lists, not a typed answer; the move is confirmed with what goes and who loses it
+  const cjs = readFileSync(new URL("../public/console.js", import.meta.url), "utf8");
+  assert.ok(!cjs.includes("prompt(`Which account") && cjs.includes("function joinAccount(u, role)") && cjs.includes('<select id="j-org">'));
+  assert.ok(cjs.includes("async function confirmMove(p, toId)") && cjs.includes("await confirmMove(p, body.org_id)"));
+  const sql = readFileSync(new URL("../supabase/61-move-building.sql", import.meta.url), "utf8");
+  assert.ok(sql.includes("create trigger properties_moved after update of org_id on public.properties"));
+  // tidy
+  fake.T.screens = fake.T.screens.filter((s) => s.key !== "v8a-screen"); fake.T.tenants = fake.T.tenants.filter((t) => t.directory_id !== dir.id);
+  fake.T.directories = fake.T.directories.filter((d) => d.id !== dir.id); fake.T.properties = fake.T.properties.filter((p) => p.id !== demo.id);
+  fake.T.profile_properties = fake.T.profile_properties.filter((x) => x.user_id !== theirs.user_id); fake.T.profiles = fake.T.profiles.filter((x) => x.user_id !== theirs.user_id);
+});
+
 test("V5e: background loads and quick exits: the page's first script counts a load off screen (hidden or prerendered) and when it's seen; the console leaves background loads out and counts the steps among visitors who stayed 3 seconds or more", async () => {
   const html = readFileSync(new URL("../public/viewer.html", import.meta.url), "utf8"), con = readFileSync(new URL("../public/console-viewer.js", import.meta.url), "utf8");
   assert.ok(html.includes('document.visibilityState === "visible" && !document.prerendering') && html.includes("s.ev.viewer_loaded_unseen = (s.ev.viewer_loaded_unseen || 0) + 1") && html.includes('document.addEventListener("prerenderingchange", seenNow)'));

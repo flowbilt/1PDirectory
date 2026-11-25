@@ -2673,6 +2673,59 @@ try {
     assert((await boss.locator(`#people-rows tr:has([data-buildings="${ed.user_id}"])`).textContent()).includes("All buildings"), "restored");
   });
 
+  await check("V8a: signed in as 1Point, a 1Point admin made Editor gets an Account list and the building choices in one window (no typed answer); a demo building moved to another account in its Buildings window first says what goes with it, which screens keep showing it and who is left with no buildings, then moves with its directory, and the old account's lists lose it", async () => {
+    const { data: barber } = await sb("organizations?name=eq.Barber%20Companies&select=id");
+    const { data: other } = await sb("organizations?name=eq.Other%20Owner%20LLC&select=id,name");
+    const P = { "Content-Type": "application/json", Prefer: "return=minimal" };
+    const demo = crypto.randomUUID(), dir = crypto.randomUUID();
+    await sb("properties", { method: "POST", headers: { ...SVC, ...P }, body: JSON.stringify({ id: demo, org_id: barber[0].id, name: "V8a Demo Building", timezone: "America/Chicago" }) });
+    await sb("directories", { method: "POST", headers: { ...SVC, ...P }, body: JSON.stringify({ id: dir, property_id: demo, slug: "v8a-demo", title: "V8a Demo" }) });
+    await sb("tenants", { method: "POST", headers: { ...SVC, ...P }, body: JSON.stringify({ directory_id: dir, sort: 0, name: "V8a Tenant", suite: "1" }) });
+    await sb("screens", { method: "POST", headers: { ...SVC, ...P }, body: JSON.stringify({ directory_id: dir, key: "v8a-screen", name: "V8a Demo Screen" }) });
+    await boss.goto(`${B}/console.html#people`); await boss.reload(); await boss.waitForTimeout(2500);
+    const inv = await boss.evaluate(() => Auth.api("/api/users", { method: "POST", body: { action: "invite", email: "rep@1pointusa.test", full_name: "V8a Rep", role: "platform_admin" } }).then(() => "ok", (e) => e.message));
+    assert(inv === "ok", inv);
+    await boss.reload(); await boss.waitForTimeout(2500);
+    const { data: [rep] } = await sb("profiles?email=eq.rep@1pointusa.test&select=user_id");
+    let prompted = false; const hp = (d) => { if (d.type() === "prompt") prompted = true; }; boss.on("dialog", hp);
+    await boss.selectOption(`[data-role="${rep.user_id}"]`, "org_editor"); await boss.waitForTimeout(400);
+    assert(!prompted, "no typed answer");
+    assert(await boss.isVisible("#j-org"), "an Account list");
+    assert(await boss.inputValue(`[data-role="${rep.user_id}"]`) === "platform_admin", "the row stays as it was until saved");
+    const opts = await boss.$$eval("#j-org option", (o) => o.map((x) => x.textContent));
+    assert(opts.includes("Barber Companies") && opts.includes("Other Owner LLC"), opts.join(","));
+    await boss.selectOption("#j-org", barber[0].id); await boss.waitForTimeout(200);
+    assert((await boss.textContent("#b-list")).includes("V8a Demo Building"), "that account's buildings");
+    await boss.check('input[name="b-scope"][value="some"]'); await boss.check(`#b-list input[value="${demo}"]`);
+    await shot(boss, "v8a-join-account");
+    await boss.click("#dlg-ok"); await boss.waitForTimeout(1500);
+    boss.off("dialog", hp);
+    const row = await boss.locator(`#people-rows tr:has([data-buildings="${rep.user_id}"])`).textContent();
+    assert(row.includes("V8a Demo Building"), row);
+    const { data: [made] } = await sb(`profiles?user_id=eq.${rep.user_id}&select=role,org_id,all_buildings`);
+    assert(made.role === "org_editor" && made.org_id === barber[0].id && made.all_buildings === false, JSON.stringify(made));
+    // the move
+    await boss.goto(`${B}/console.html#buildings`); await boss.reload(); await boss.waitForTimeout(2500);
+    await boss.click(`[data-edit-prop="${demo}"]`); await boss.waitForTimeout(300);
+    await boss.selectOption("#b-org", other[0].id);
+    let asked = ""; const ha = (d) => { asked = d.message(); }; boss.on("dialog", ha);
+    await boss.click("#dlg-ok"); await boss.waitForTimeout(2000);
+    boss.off("dialog", ha);
+    for (const w of ["Move V8a Demo Building from Barber Companies to Other Owner LLC?", "Its 1 directory goes with it", "To-go QR code stay the same", "V8a Demo Screen", "V8a Rep had only this building and will have none"]) assert(asked.includes(w), `${w}: ${asked}`);
+    const { data: [moved] } = await sb(`properties?id=eq.${demo}&select=org_id`);
+    assert(moved.org_id === other[0].id, "moved");
+    const { data: left } = await sb(`profile_properties?property_id=eq.${demo}&select=user_id`);
+    assert(!left.length, "the old account's lists lost it");
+    const { data: d } = await sb(`directories?id=eq.${dir}&select=property_id`);
+    assert(d[0].property_id === demo, "its directory went with it");
+    await boss.goto(`${B}/console.html#people`); await boss.reload(); await boss.waitForTimeout(2500);
+    assert((await boss.locator(`#people-rows tr:has([data-buildings="${rep.user_id}"])`).textContent()).includes("No buildings yet"), "the rep has none now");
+    // tidy
+    await boss.evaluate((id) => Auth.api(`/api/users?user_id=${id}`, { method: "DELETE" }), rep.user_id);
+    await sb("screens?key=eq.v8a-screen", { method: "DELETE", headers: SVC }); await sb(`tenants?directory_id=eq.${dir}`, { method: "DELETE", headers: SVC });
+    await sb(`directories?id=eq.${dir}`, { method: "DELETE", headers: SVC }); await sb(`properties?id=eq.${demo}`, { method: "DELETE", headers: SVC });
+  });
+
   await check("V5e: a page loaded off screen (hidden, as an app loading it ahead of a tap) is a background load until it's seen, then a visit like any other; in the console, background loads apart, quick exits marked, and every step after Stayed 3 s or more counted among those who stayed", async () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await ctx.addInitScript(() => { let hidden = true; window.__show = () => { hidden = false; document.dispatchEvent(new Event("visibilitychange")); };
