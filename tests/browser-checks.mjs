@@ -2841,6 +2841,10 @@ try {
     const scan2 = await browser.newContext(); await (await scan2.newPage()).goto(rlink); await scan2.close();
     const ctx2 = await browser.newContext(); const p4 = await ctx2.newPage(); await p4.goto(rlink); await p4.waitForTimeout(500);
     assert((await p4.textContent("#setpw-title")).includes("new password"), await p4.textContent("#setpw-title"));
+    // the same password as before is refused plainly, and the link isn't burned by it: a different one then works
+    await p4.fill("#new-password", "a long test phrase 9a"); await p4.fill("#new-password2", "a long test phrase 9a");
+    await p4.click('#setpw button[type="submit"]'); await p4.waitForTimeout(1000);
+    assert((await p4.textContent("#setpw-error")).includes("already your password"), await p4.textContent("#setpw-error"));
     await p4.fill("#new-password", "a reset phrase for 9a"); await p4.fill("#new-password2", "a reset phrase for 9a");
     await p4.click('#setpw button[type="submit"]'); await p4.waitForTimeout(2500);
     assert(/console\.html/.test(p4.url()), `reset and signed in: ${p4.url()}`);

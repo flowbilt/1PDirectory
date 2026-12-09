@@ -1079,7 +1079,7 @@ export function createFake() {
     if (path === "/user") {
       const uid = who.uid; const u = uid && users.get(uid);
       if (!u) return err(401, "invalid JWT");
-      if (req.method === "PUT") { if (body.password) { if (String(body.password).length < 6) return err(422, "Password should be at least 6 characters."); u.password = body.password; u.last_sign_in_at = u.last_sign_in_at || now(); } }
+      if (req.method === "PUT") { if (body.password) { if (String(body.password).length < 6) return err(422, "Password should be at least 6 characters."); if (u.password && body.password === u.password) return err(422, "New password should be different from the old password."); u.password = body.password; u.last_sign_in_at = u.last_sign_in_at || now(); } }
       return out(publicUser(u));
     }
     if (path === "/verify" && req.method === "POST") {

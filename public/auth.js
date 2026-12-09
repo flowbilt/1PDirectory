@@ -135,16 +135,23 @@ window.Auth = (() => {
   }
 
   async function setPassword(link, password) {
-    let s = link;
-    if (link.token_hash) {   // the code is used up here, on the person's own press, not when the email's link is opened
-      try { s = await gotrue("/verify", { body: { type: link.type, token_hash: link.token_hash } }); }
+    if (link.token_hash && !link.verified) {   // the code is used up here, on the person's own press, not when the email's link is opened
+      try { link.verified = await gotrue("/verify", { body: { type: link.type, token_hash: link.token_hash } }); }
       catch (ex) {
         throw new Error(/invalid|expired|not found/i.test(ex.message)
           ? "This link has already been used or has expired. Use Forgot your password? to get a new one."
           : ex.message);
       }
     }
-    const user = await gotrue("/user", { method: "PUT", body: { password }, token: s.access_token });
+    // (V9a fix: once the code is used, the sign-in it gave is kept, so a refused password can simply be tried again)
+    const s = link.verified || link;
+    let user;
+    try { user = await gotrue("/user", { method: "PUT", body: { password }, token: s.access_token }); }
+    catch (ex) {
+      throw new Error(/different from the old password/i.test(ex.message)
+        ? "That's already your password. Choose a different one, or go to the sign-in page and sign in with it."
+        : ex.message);
+    }
     save(fromToken({ ...s, user }));
   }
 
