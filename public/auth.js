@@ -120,8 +120,14 @@ window.Auth = (() => {
     return (profile = rows[0]);
   }
 
-  /** Invitation and password-reset emails land on /login.html with the session in the address. */
+  /** Invitation and password-reset emails land on /login.html.
+   *  Since DP-15 V9a the emails carry a code (?token_hash=…&type=invite|recovery) that is used up only when the person
+   *  presses the button to save a password: corporate email scanners open every link in a message first, and a link
+   *  that signed in by itself was used up by the scanner before the person clicked it (Barber's, 2026-12-09).
+   *  The older style (the session in the address after #) still works for emails sent before the change. */
   function linkFromAddress() {
+    const q = new URLSearchParams(location.search);
+    if (q.get("token_hash") && /^(invite|recovery)$/.test(q.get("type") || "")) return { token_hash: q.get("token_hash"), type: q.get("type") };
     const h = new URLSearchParams(location.hash.slice(1));
     if (h.get("error_description")) return { error: h.get("error_description").replace(/\+/g, " ") };
     if (!h.get("access_token")) return null;
@@ -129,8 +135,17 @@ window.Auth = (() => {
   }
 
   async function setPassword(link, password) {
-    const user = await gotrue("/user", { method: "PUT", body: { password }, token: link.access_token });
-    save(fromToken({ ...link, user }));
+    let s = link;
+    if (link.token_hash) {   // the code is used up here, on the person's own press, not when the email's link is opened
+      try { s = await gotrue("/verify", { body: { type: link.type, token_hash: link.token_hash } }); }
+      catch (ex) {
+        throw new Error(/invalid|expired|not found/i.test(ex.message)
+          ? "This link has already been used or has expired. Use Forgot your password? to get a new one."
+          : ex.message);
+      }
+    }
+    const user = await gotrue("/user", { method: "PUT", body: { password }, token: s.access_token });
+    save(fromToken({ ...s, user }));
   }
 
   const sendReset = (email) => gotrue(`/recover?redirect_to=${encodeURIComponent(location.origin + "/login.html")}`, { body: { email: email.trim().toLowerCase() } });

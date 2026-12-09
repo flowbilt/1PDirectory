@@ -39,6 +39,7 @@
     <input id="new-password2" type="password" autocomplete="new-password" required>
     <p id="setpw-error" class="error" role="alert" hidden></p>
     <button type="submit" class="primary">Save password and continue</button>
+    <button type="button" id="setpw-forgot" class="linkish" hidden>Forgot your password?</button>
   </form>
 </main>
 <script src="/auth.js"></script>
@@ -52,8 +53,9 @@
 
   // Arrived from an invitation or password-reset email?
   const link = Auth.linkFromAddress();
-  history.replaceState(null, "", location.pathname + location.search); // keep tokens out of history
-  if (link?.error) { show("signin"); err("signin-error", `That link didn't work: ${link.error}. Links expire after a while; ask for a new one.`); }
+  { const q = new URLSearchParams(location.search); q.delete("token_hash"); q.delete("type");   // keep codes and tokens out of history
+    history.replaceState(null, "", location.pathname + (q.toString() ? `?${q}` : "")); }
+  if (link?.error) { show("signin"); err("signin-error", `That link didn't work: ${link.error}. Links can be used once and expire after a while; use Forgot your password? for a new one.`); }
   else if (link) {
     show("setpw");
     $("setpw-title").textContent = link.type === "invite" ? "Welcome. Choose a password" : "Choose a new password";
@@ -63,7 +65,10 @@
       if (a.length < 10) return err("setpw-error", "Use at least 10 characters.");
       if (a !== b) return err("setpw-error", "The two passwords don't match.");
       try { await Auth.setPassword(link, a); go(); }
-      catch (ex) { err("setpw-error", ex.message); }
+      catch (ex) {
+        err("setpw-error", ex.message);
+        if (/already been used|expired/.test(ex.message)) { $("setpw-forgot").hidden = false; }
+      }
     });
   } else {
     Auth.session().then((s) => { if (s) go(); });
@@ -76,6 +81,7 @@
     catch (ex) { err("signin-error", ex.message); }
   });
   $("show-forgot").addEventListener("click", () => { $("forgot-email").value = $("email").value; show("forgot"); });
+  $("setpw-forgot").addEventListener("click", () => show("forgot"));
   $("back").addEventListener("click", () => show("signin"));
   $("forgot").addEventListener("submit", async (e) => {
     e.preventDefault();

@@ -71,6 +71,7 @@ createServer(async (req, res) => {
   for await (const c of req) chunks.push(c);
   const body = chunks.length ? Buffer.concat(chunks) : undefined;
   const send = async (r) => { res.writeHead(r.status, Object.fromEntries(r.headers)); res.end(Buffer.from(await r.arrayBuffer())); };
+  if (url.pathname === "/__scan") { fake.scannerOpen(url.searchParams.get("th")); return send(new Response("{}")); }
   if (url.pathname === "/__outbox") return send(new Response(JSON.stringify(fake.outbox), { headers: { "Content-Type": "application/json" } }));
   if (url.pathname.startsWith("/sb/")) return send(await fake.handle(new Request("http://fake" + url.pathname.slice(3) + url.search, { method: req.method, headers: req.headers, body })));
   // Pictures (E1b): netlify.toml passes /img/* through to the storage bucket; here, from the fake's storage

@@ -6,7 +6,7 @@ Tenant directories for lobby screens, replacing Yodeck and Wix. Hosted on Netlif
 
 | Address | Who | What |
 |---|---|---|
-| `/login.html` | everyone | Sign in, forgotten password, and setting a password from an invitation or reset email |
+| `/login.html` | everyone | Sign in, forgotten password, and setting a password from an invitation or reset email (DP-15 V9a: the emails link here with a code that is used only when the password is saved, so email scanners can't use it up; templates in `supabase/email-templates.md`) |
 | `/console.html` | signed in | Screens (status, search, orientation, what each shows), Buildings, People, **Menus** (DP-12: 1Point, and an account once a menu is theirs), and (1Point only) Health, Pi setup, **Layouts** (DP-11) and Accounts |
 | `/menu-edit.html?m=…` | signed in | **The menu editor** (DP-12, round E2a): the customer's lists on their boards (see Menus). 1Point always; the account's admins and editors while customer editing is on |
 | `/tech.html` | 1Point | The technician page, sized for a phone: Identify, Reload screen, Reboot Pi, Orientation (called Layout before DP-11), and Wi-Fi search and join. Add it to the phone's home screen |
@@ -116,6 +116,19 @@ directory in the editor and is off until ticked. Its text size is the editor's *
   (`supabase/26-people.sql`).
 - **On phones, as a premium (DP-15 V9):** see People on Directory to Go below. Display-only screens still never get
   them, and the phone page gets them only with 1Point's premium on and the owner's phone switch for that company.
+
+## Invitation and reset emails (DP-15 V9a)
+
+Found 2026-12-09 with Barber Companies' first editor: her company's email security opened every link in our emails
+seconds after they arrived (the Supabase sign-in log showed each link used from outside servers, and Microsoft 365's
+link checking), and Supabase's standard link signs in the moment it is opened and works once, so her own click always
+said "Email link is invalid or has expired". Gmail doesn't do this, which is why earlier tests passed.
+
+Now the **Invite user** and **Reset password** email templates (set in the Supabase dashboard, Authentication → Emails;
+text in `supabase/email-templates.md`) link to `/login.html?token_hash=…&type=invite|recovery`. Opening the page uses
+nothing; the code is sent to Supabase's `/verify` only when the person saves a password (`auth.js`, `setPassword`), and
+the address bar is cleared of it straight away. A used or expired code says so, with **Forgot your password?** beside
+it. The older style of link (the session after `#`) still works for emails sent before the change.
 
 ## People on Directory to Go (DP-15 V9)
 

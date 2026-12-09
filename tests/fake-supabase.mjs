@@ -153,10 +153,17 @@ export function createFake() {
     return { access_token: access, refresh_token: refresh, expires_in: 3600, token_type: "bearer", user: publicUser(u) };
   }
   const publicUser = (u) => ({ id: u.id, email: u.email, last_sign_in_at: u.last_sign_in_at, invited_at: u.invited_at, user_metadata: u.user_metadata });
+  // V9a: the emails' templates link to our page with a code (?token_hash=…&type=…), used up by POST /verify; the
+  // older style (Supabase's own link, which signs in when opened) is kept as legacyLink, and scannerOpen() is what a
+  // corporate email scanner does to such a link: it uses the code up.
+  const linkCodes = new Map();
   function mail(type, u, redirect) {
-    const s = session(u);
-    const link = `${redirect || "http://localhost/login.html"}#access_token=${s.access_token}&refresh_token=${s.refresh_token}&expires_in=3600&type=${type}`;
-    outbox.push({ type, email: u.email, link });
+    const s = session(u), th = "th-" + randomUUID();
+    linkCodes.set(th, { uid: u.id, type, used: false });
+    const base = redirect || "http://localhost/login.html";
+    const link = `${base}?token_hash=${th}&type=${type}`;
+    const legacyLink = `${base}#access_token=${s.access_token}&refresh_token=${s.refresh_token}&expires_in=3600&type=${type}`;
+    outbox.push({ type, email: u.email, link, legacyLink, token_hash: th });
   }
 
   function parseFilters(params) {
@@ -1075,6 +1082,14 @@ export function createFake() {
       if (req.method === "PUT") { if (body.password) { if (String(body.password).length < 6) return err(422, "Password should be at least 6 characters."); u.password = body.password; u.last_sign_in_at = u.last_sign_in_at || now(); } }
       return out(publicUser(u));
     }
+    if (path === "/verify" && req.method === "POST") {
+      const c = linkCodes.get(String(body.token_hash || ""));
+      if (!c || c.used || c.type !== body.type) return new Response(JSON.stringify({ code: 403, error_code: "otp_expired", msg: "Email link is invalid or has expired" }), { status: 403, headers: { "Content-Type": "application/json" } });
+      c.used = true;
+      const u = users.get(c.uid); if (!u) return err(404, "User not found");
+      u.last_sign_in_at = now();
+      return out(session(u));
+    }
     if (path === "/recover") {
       const u = [...users.values()].find((x) => x.email === String(body.email || "").toLowerCase());
       if (u) mail("recovery", u, redirect);
@@ -1151,5 +1166,5 @@ export function createFake() {
 
   seed();
   for (const o of T.organizations) o.picture_room ??= 100;   // 34-customer-pictures.sql
-  return { handle, T, storage, storageStuck, users, outbox, addUser, rpcCalls, restCalls, deviceCredit, setClock: (d) => { clock = d ? new Date(d) : null; } };
+  return { handle, T, storage, storageStuck, users, outbox, addUser, scannerOpen: (th) => { const c = linkCodes.get(th); if (c) c.used = true; }, rpcCalls, restCalls, deviceCredit, setClock: (d) => { clock = d ? new Date(d) : null; } };
 }

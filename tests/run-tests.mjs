@@ -169,7 +169,7 @@ test("an owner admin can invite into their own account only, and never grant 1Po
   assert.equal(p.org_id, fake.T.organizations.find((o) => o.name === "Barber Companies").id);
   const mail = fake.outbox.at(-1);
   assert.equal(mail.type, "invite");
-  assert.match(mail.link, /^https:\/\/1pdirectory\.netlify\.app\/login\.html#access_token=/);
+  assert.match(mail.link, /^https:\/\/1pdirectory\.netlify\.app\/login\.html\?token_hash=th-[\w-]+&type=invite$/);
   assert.equal((await invite({ email: "frontdesk2@barber.test", role: "org_editor" })).status, 409, "no duplicates");
 });
 
@@ -4432,6 +4432,26 @@ test("V9: people on Directory to Go: 1Point's premium switch (with a note) per d
     fake.T.tenants = fake.T.tenants.filter((x) => x.directory_id !== dir.id); fake.T.directories = fake.T.directories.filter((x) => x.id !== dir.id);
     fake.T.properties = fake.T.properties.filter((x) => x.id !== prop.id);
   }
+});
+
+test("V9a: invitation and reset links survive an email scanner: the page reads the code from the address without using it; the code is used once, on saving a password (a second use, or the wrong kind, is refused); the old style of link still reads; the emails' templates are documented", async () => {
+  const { readFileSync } = await import("node:fs");
+  const auth = readFileSync(new URL("../public/auth.js", import.meta.url), "utf8"), login = readFileSync(new URL("../public/login.html", import.meta.url), "utf8");
+  assert.ok(auth.includes('q.get("token_hash")') && auth.includes('gotrue("/verify", { body: { type: link.type, token_hash: link.token_hash } })'));
+  assert.ok(login.includes('id="setpw-forgot"'));
+  // the fake's verify: once only, the right kind only
+  const before = fake.outbox.length;
+  await fake.handle(new Request(`${SB}/auth/v1/recover?redirect_to=${encodeURIComponent("https://1pdirectory.netlify.app/login.html")}`, { method: "POST", headers: { apikey: ANON_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ email: "leighann@barber.test" }) }));
+  const m = fake.outbox.at(-1); assert.ok(fake.outbox.length > before && m.type === "recovery");
+  assert.match(m.link, /\?token_hash=th-[\w-]+&type=recovery$/);
+  const verify = (b) => fake.handle(new Request(`${SB}/auth/v1/verify`, { method: "POST", headers: { apikey: ANON_KEY, "Content-Type": "application/json" }, body: JSON.stringify(b) }));
+  assert.equal((await verify({ type: "invite", token_hash: m.token_hash })).status, 403, "the wrong kind");
+  const ok = await verify({ type: "recovery", token_hash: m.token_hash });
+  assert.equal(ok.status, 200); assert.ok((await ok.json()).access_token);
+  assert.equal((await verify({ type: "recovery", token_hash: m.token_hash })).status, 403, "used once");
+  // the steps document the templates
+  const steps = readFileSync(new URL("../supabase/email-templates.md", import.meta.url), "utf8");
+  for (const w of ["token_hash={{ .TokenHash }}&type=invite", "token_hash={{ .TokenHash }}&type=recovery"]) assert.ok(steps.includes(w), w);
 });
 
 test("V5e: background loads and quick exits: the page's first script counts a load off screen (hidden or prerendered) and when it's seen; the console leaves background loads out and counts the steps among visitors who stayed 3 seconds or more", async () => {

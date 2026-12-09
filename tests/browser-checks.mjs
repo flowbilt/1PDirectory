@@ -2800,6 +2800,57 @@ try {
     await sb(`directories?id=eq.${d.id}`, { method: "PATCH", body: JSON.stringify({ togo_people: false, togo_people_note: "", togo_enabled: false }) });
   });
 
+  await check("V9a: an invitation survives an email scanner: invited from the console, the link is opened first by a 'scanner' (the page loads, scripts run), then the person opens it, sets a password and lands in the console signed in; the link then can't be used again; an old-style link a scanner used up says so plainly; a password reset works the same way", async () => {
+    const outbox = async () => (await (await fetch(`${B}/__outbox`)).json());
+    const inv = await boss.evaluate(() => Auth.api("/api/users", { method: "POST", body: { action: "invite", email: "amy-v9a@barber.test", full_name: "V9a Editor", role: "org_editor" } }).then(() => "ok", (e) => e.message));
+    assert(inv === "ok" || /account/i.test(inv), inv);
+    if (inv !== "ok") {   // a 1Point admin names the account
+      const { data: [org] } = await sb("organizations?name=eq.Barber%20Companies&select=id");
+      const r = await boss.evaluate((o) => Auth.api("/api/users", { method: "POST", body: { action: "invite", email: "amy-v9a@barber.test", full_name: "V9a Editor", role: "org_editor", org_id: o } }).then(() => "ok", (e) => e.message), org.id);
+      assert(r === "ok", r);
+    }
+    const mail = (await outbox()).filter((m) => m.email === "amy-v9a@barber.test").at(-1);
+    assert(/\/login\.html\?token_hash=/.test(mail.link), mail.link);
+    const link = mail.link.replace(/^https?:\/\/[^/]+/, B);
+    // the scanner opens it first, scripts and all
+    const scan = await browser.newContext(); const sp = await scan.newPage();
+    await sp.goto(link); await sp.waitForTimeout(800); await scan.close();
+    // then the person
+    const ctx = await browser.newContext(); const p = await ctx.newPage(); const errs = []; p.on("pageerror", (e) => errs.push(String(e)));
+    await p.goto(link); await p.waitForTimeout(600);
+    assert(await p.isVisible("#setpw") && (await p.textContent("#setpw-title")).includes("Welcome"), "the set-password form");
+    assert(!p.url().includes("token_hash"), "the code is kept out of the address bar");
+    await shot(p, "v9a-set-password");
+    await p.fill("#new-password", "a long test phrase 9a"); await p.fill("#new-password2", "a long test phrase 9a");
+    await p.click('#setpw button[type="submit"]'); await p.waitForTimeout(2500);
+    assert(/console\.html/.test(p.url()), `signed in: ${p.url()}`);
+    // the same link again: refused, with the way forward
+    const p2 = await ctx.newPage(); await p2.goto(link); await p2.waitForTimeout(500);
+    await p2.fill("#new-password", "another phrase 9a 12"); await p2.fill("#new-password2", "another phrase 9a 12");
+    await p2.click('#setpw button[type="submit"]'); await p2.waitForTimeout(1000);
+    assert((await p2.textContent("#setpw-error")).includes("already been used"), await p2.textContent("#setpw-error"));
+    assert(await p2.isVisible("#setpw-forgot"), "Forgot your password? offered");
+    // an old-style link a scanner used up: the page says so (as Amy saw), with how to get a new one
+    const p3 = await ctx.newPage(); await p3.goto(`${B}/login.html#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired`); await p3.waitForTimeout(400);
+    assert((await p3.textContent("#signin-error")).includes("Forgot your password?"), await p3.textContent("#signin-error"));
+    // a reset: the scanner, then the person
+    await p3.click("#show-forgot"); await p3.fill("#forgot-email", "amy-v9a@barber.test"); await p3.click('#forgot button[type="submit"]'); await p3.waitForTimeout(800);
+    const rm = (await outbox()).filter((m) => m.email === "amy-v9a@barber.test" && m.type === "recovery").at(-1);
+    assert(rm && /type=recovery$/.test(rm.link), "a reset email in the new style");
+    const rlink = rm.link.replace(/^https?:\/\/[^/]+/, B);
+    const scan2 = await browser.newContext(); await (await scan2.newPage()).goto(rlink); await scan2.close();
+    const ctx2 = await browser.newContext(); const p4 = await ctx2.newPage(); await p4.goto(rlink); await p4.waitForTimeout(500);
+    assert((await p4.textContent("#setpw-title")).includes("new password"), await p4.textContent("#setpw-title"));
+    await p4.fill("#new-password", "a reset phrase for 9a"); await p4.fill("#new-password2", "a reset phrase for 9a");
+    await p4.click('#setpw button[type="submit"]'); await p4.waitForTimeout(2500);
+    assert(/console\.html/.test(p4.url()), `reset and signed in: ${p4.url()}`);
+    assert(!errs.length, errs.join(" | "));
+    await ctx.close(); await ctx2.close();
+    // tidy
+    const { data: [pr] } = await sb("profiles?email=eq.amy-v9a@barber.test&select=user_id");
+    if (pr) await boss.evaluate((id) => Auth.api(`/api/users?user_id=${id}`, { method: "DELETE" }), pr.user_id);
+  });
+
   await check("V5e: a page loaded off screen (hidden, as an app loading it ahead of a tap) is a background load until it's seen, then a visit like any other; in the console, background loads apart, quick exits marked, and every step after Stayed 3 s or more counted among those who stayed", async () => {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await ctx.addInitScript(() => { let hidden = true; window.__show = () => { hidden = false; document.dispatchEvent(new Event("visibilitychange")); };
